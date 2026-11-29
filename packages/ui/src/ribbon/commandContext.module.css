@@ -385,6 +385,16 @@
     gap: 8px;
 }
 
+/* A named group's title («Сдвиг», «Поворот»): a caption across the group, not a tile. */
+.group > .groupTitle {
+    grid-column: 1 / -1;
+    background-color: transparent;
+    padding: 0 2px;
+    font-size: 0.85em;
+    font-weight: 600;
+    opacity: 0.75;
+}
+
 .docked .group {
     grid-template-columns: minmax(0, 1fr);
     min-width: 0;

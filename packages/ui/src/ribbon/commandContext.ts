@@ -476,16 +476,22 @@ export class CommandContext extends HTMLElement implements IDisposable {
     private static visibleChildCount(group: Element): number {
         let count = 0;
         for (const item of group.children) {
-            if ((item as HTMLElement).style.display !== "none") count++;
+            if (CommandContext.isTile(item) && (item as HTMLElement).style.display !== "none") count++;
         }
         return count;
+    }
+
+    /** Whether `item` is a parameter tile — not a group's title. */
+    private static isTile(item: Element): boolean {
+        return (item as HTMLElement).dataset?.["groupTitle"] === undefined;
     }
 
     private visibleItems(): HTMLElement[] {
         const items: HTMLElement[] = [];
         for (const group of this.groupsContainer.children) {
             for (const item of group.children) {
-                if ((item as HTMLElement).style.display !== "none") items.push(item as HTMLElement);
+                if (CommandContext.isTile(item) && (item as HTMLElement).style.display !== "none")
+                    items.push(item as HTMLElement);
             }
         }
         return items;
@@ -600,6 +606,13 @@ export class CommandContext extends HTMLElement implements IDisposable {
             group = div({ className: style.group });
             groupMap.set(prop.group!, group);
             this.groupsContainer.append(group);
+            // A named group reads as a section («Сдвиг», «Поворот»): its title spans the grid's
+            // full width and is not a tile, so the column balancing does not count it.
+            if (prop.group !== undefined) {
+                const title = label({ className: style.groupTitle, textContent: new Localize(prop.group) });
+                title.dataset["groupTitle"] = "true";
+                group.append(title);
+            }
         }
         return group;
     }

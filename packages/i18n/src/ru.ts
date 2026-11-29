@@ -904,7 +904,8 @@ export default {
         "prompt.align.target": "Выберите грань, ребро или вершину, к которой выровнять",
         "prompt.align.confirm": "Настройте выравнивание и подтвердите",
         "prompt.moveCopy.pivot": "Укажите центр поворота",
-        "prompt.moveCopy.confirm": "Введите смещения и углы, затем подтвердите",
+        "prompt.moveCopy.confirm":
+            "Тяните стрелки (сдвиг) или кольца (поворот) либо введите значения в панели, затем подтвердите",
         "prompt.select.plane": "Выберите базовую плоскость или плоскую грань",
         "prompt.select.noModelSelected": "Модель не выбрана",
         "prompt.select.openFaces": "Пожалуйста, выберите грани для открытия",
@@ -2338,6 +2339,28 @@ export default {
             "Операция «{0}» не строится, и история тела на ней останавливается — перемещение записано перед ней, чтобы его было видно. Исправьте или подавите «{0}»",
         "toast.sketch.detachedByMove":
             "Эскиз был привязан к грани или опорной плоскости — теперь он стоит на неподвижной плоскости там, куда его поставили, и за гранью больше не следует",
+        "option.moveCopy.groupMove": "Сдвиг, мм",
+        "option.moveCopy.groupRotate": "Поворот",
+        "option.moveCopy.groupPivot": "Точка поворота",
+        "option.moveCopy.dx": "X",
+        "option.moveCopy.dy": "Y",
+        "option.moveCopy.dz": "Z",
+        "option.moveCopy.axisMode": "Ось",
+        "option.moveCopy.axisWorld": "Мировые X, Y, Z",
+        "option.moveCopy.axisPicked": "Указать в модели",
+        "option.moveCopy.rx": "Вокруг X, °",
+        "option.moveCopy.ry": "Вокруг Y, °",
+        "option.moveCopy.rz": "Вокруг Z, °",
+        "option.moveCopy.angle": "Угол, °",
+        "option.moveCopy.pickPivot": "Указать точку (иначе — центр габаритов)",
+        "option.moveCopy.copy": "Копия (исходное остаётся)",
+        "prompt.moveCopy.axis":
+            "Укажите ось поворота: ребро, линию эскиза, вспомогательную ось или цилиндрическую грань",
+        "prompt.moveCopy.ball": "Свободный сдвиг",
+        "prompt.moveCopy.arrow{0}": "Сдвиг по {0}",
+        "prompt.moveCopy.ring{0}": "Поворот вокруг {0}",
+        "prompt.moveCopy.ringPicked": "Поворот вокруг оси",
+        "prompt.moveCopy.steps": "Shift — шаг крупнее, Alt — мельче",
         "toast.node.transformRefused":
             "Узел не принял перемещение — ни один видимый элемент его истории не может его выполнить",
         "toast.text.defaultFontFailed":
