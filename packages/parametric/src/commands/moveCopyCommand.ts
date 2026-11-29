@@ -142,6 +142,23 @@ export class MoveCopyCommand extends MultistepCommand implements DraggablePlacem
         return (this.stepDatas[0]?.nodes ?? []) as unknown as VisualNode[];
     }
 
+    /**
+     * The offsets and turns are relative to where the bodies are now, so each run starts from
+     * zero: the command cache would otherwise bring back the last run's ΔX…rZ, preview the bodies
+     * moved again and apply the same move twice. «Копия» and the pivot choice are kept.
+     */
+    static readonly RELATIVE_FIELDS = ["dx", "dy", "dz", "rx", "ry", "rz"] as const;
+
+    resetRelativeValues(): void {
+        // through the setters, so an already open command panel shows the zeros too
+        for (const field of MoveCopyCommand.RELATIVE_FIELDS) this[field] = 0;
+    }
+
+    protected override beforeExecute(): void {
+        super.beforeExecute();
+        this.resetRelativeValues();
+    }
+
     protected override getSteps(): IStep[] {
         const steps: IStep[] = [
             new GetOrSelectNodeStep("prompt.select.models", {
