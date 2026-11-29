@@ -143,7 +143,10 @@ export class MoveGizmoHandler extends PlacementPreviewHandler {
     /** The world length that shows as `ARROW_PX` pixels at the manipulator's centre. */
     private measure(view: IView): number | undefined {
         const anchor = this.origin();
-        const side = view.up();
+        // a step across the screen at the anchor's depth: `view.up()` is the world up (Z),
+        // which in a perspective view runs toward the camera and measures nothing useful
+        const toward = view.direction().normalize() ?? XYZ.unitZ;
+        const side = toward.cross(view.up()).normalize() ?? perpendicularBasis(toward)[0];
         const a = view.worldToScreen(anchor);
         const b = view.worldToScreen(anchor.add(side.multiply(100)));
         const pxPerUnit = Math.hypot(a.x - b.x, a.y - b.y) / 100;
