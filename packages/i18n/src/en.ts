@@ -1211,6 +1211,8 @@ export default {
         "toast.node.notTransformable": "This node is input geometry and cannot be moved — edit it directly",
         "toast.body.moveBeforeFailedStep{0}":
             "The step «{0}» does not build, so the chain stops there — the move is recorded before it so that it shows. Fix or suppress «{0}»",
+        "toast.sketch.detachedByMove":
+            "The sketch was attached to a face or a datum plane; it now stands on a fixed plane where you put it and no longer follows that face",
         "toast.node.transformRefused":
             "The node refused this move — nothing visible in its feature chain can take it",
         "toast.delete{0}Objects": "Deleted {0} objects",

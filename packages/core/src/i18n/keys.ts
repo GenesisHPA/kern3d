@@ -1126,6 +1126,7 @@ export const I18N_KEYS = [
     "toast.instance.sourceInUse",
     "toast.node.notTransformable",
     "toast.body.moveBeforeFailedStep{0}",
+    "toast.sketch.detachedByMove",
     "toast.node.transformRefused",
     "toast.delete{0}Objects",
     "toast.dimension.parallelEdges",

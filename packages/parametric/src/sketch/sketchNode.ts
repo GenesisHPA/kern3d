@@ -105,13 +105,12 @@ export class SketchNode extends ParameterShapeNode {
     }
 
     /**
-     * A sketch is an input defined in world space: its plane and entities drive the
-     * feature chain directly, and its own `transform` never takes part in evaluation
-     * (moving it would only move the drawing, not the geometry). Edit the sketch's
-     * geometry instead.
+     * A sketch moves by its definition, not by a placement: Move/Copy, Move and Rotate turn its
+     * PLANE (`applyTransform`), the entities ride along in plane coordinates, and every feature
+     * built on it rebuilds from the new place. Its own `transform` never takes part in evaluation.
      */
     override get transformMode(): TransformMode {
-        return "none";
+        return "feature";
     }
 
     /** A sketch is an input, not a placed body: copying it makes an independent copy. */
@@ -119,8 +118,46 @@ export class SketchNode extends ParameterShapeNode {
         return false;
     }
 
-    override applyTransform(): boolean {
-        return false;
+    /**
+     * Moves the sketch plane by the world-space `transform` (a rigid move; a scale is refused).
+     *
+     * Where the plane comes from decides what the move does to it:
+     * - a slide straight along the plane's normal keeps the base (a face, a datum plane, a
+     *   global datum) and adds to `planeOffset`, so the sketch still follows its face;
+     * - any other move cannot be written as an offset from that base, so the sketch is detached
+     *   and stands on a fixed plane where it was put — and, when the base was a face or a datum
+     *   plane the user made, a toast says that it no longer follows it.
+     * Call inside a transaction: every write below is recorded, so one undo puts it all back.
+     */
+    override applyTransform(transform: Matrix4): boolean {
+        if (!isRigidMove(transform)) {
+            PubSub.default.pub(
+                "showToast",
+                "error.default:{0}",
+                I18n.translate("error.feature.onlyRigidTransformsMoveRotateMirror"),
+            );
+            return false;
+        }
+        const plane = this.plane.transformed(transform);
+        if (this.isSamePlane(plane)) return true;
+        const slide = plane.origin.sub(this.plane.origin);
+        const alongNormal = slide.dot(this.plane.normal);
+        const hasBase =
+            this.datumPlane !== undefined || this.planeNodeId !== undefined || this.planeRef !== undefined;
+        const sameFrame = plane.normal.isEqualTo(this.plane.normal) && plane.xvec.isEqualTo(this.plane.xvec);
+        if (hasBase && sameFrame && slide.sub(this.plane.normal.multiply(alongNormal)).length() < 1e-9) {
+            this.planeOffset = this.planeOffset + alongNormal;
+            return true;
+        }
+        const followed = this.planeRef !== undefined || this.planeNodeId !== undefined;
+        this.setProperty("planeRefJson", undefined);
+        this.setProperty("planeNodeId", undefined);
+        this.setProperty("datumPlane", undefined);
+        this.setProperty("planeOffset", 0);
+        this.syncPlaneRefWatch();
+        this.plane = plane;
+        if (followed) PubSub.default.pub("showToast", "toast.sketch.detachedByMove");
+        return true;
     }
 
     @serialize()
@@ -140,6 +177,10 @@ export class SketchNode extends ParameterShapeNode {
     get planeRefJson(): string | undefined {
         return this.getPrivateValue("planeRefJson");
     }
+    /** Undo/redo of a move that detached the sketch assigns through the property. */
+    set planeRefJson(value: string | undefined) {
+        this.setProperty("planeRefJson", value, () => this.syncPlaneRefWatch());
+    }
 
     get planeRef(): PlaneFaceRef | undefined {
         const json = this.planeRefJson;
@@ -154,6 +195,9 @@ export class SketchNode extends ParameterShapeNode {
     get datumPlane(): DatumPlaneName | undefined {
         return this.getPrivateValue("datumPlane");
     }
+    set datumPlane(value: DatumPlaneName | undefined) {
+        this.setProperty("datumPlane", value);
+    }
 
     /**
      * The user-created datum plane the sketch was drawn on, when it was not a global datum
@@ -163,6 +207,9 @@ export class SketchNode extends ParameterShapeNode {
     @serialize()
     get planeNodeId(): string | undefined {
         return this.getPrivateValue("planeNodeId", undefined);
+    }
+    set planeNodeId(value: string | undefined) {
+        this.setProperty("planeNodeId", value, () => this.syncPlaneRefWatch());
     }
 
     /**
@@ -1272,4 +1319,15 @@ function entitiesMoved(before: SketchEntityData[], after: SketchEntityData[]): b
         }
     }
     return false;
+}
+
+/** Rigid (rotation, translation, mirror) to 1e-6 — a plane cannot carry a scale or a shear. */
+function isRigidMove(matrix: Matrix4): boolean {
+    const a = matrix.toArray();
+    if (Math.abs(a[3]) + Math.abs(a[7]) + Math.abs(a[11]) + Math.abs(a[15] - 1) > 1e-6) return false;
+    const col = (i: number) => [a[i], a[i + 1], a[i + 2]];
+    const dot = (u: number[], v: number[]) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    const [x, y, z] = [col(0), col(4), col(8)];
+    const unit = [x, y, z].every((v) => Math.abs(dot(v, v) - 1) < 1e-6);
+    return unit && Math.abs(dot(x, y)) < 1e-6 && Math.abs(dot(x, z)) < 1e-6 && Math.abs(dot(y, z)) < 1e-6;
 }
