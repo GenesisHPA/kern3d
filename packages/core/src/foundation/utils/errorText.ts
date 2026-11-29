@@ -35,3 +35,36 @@ export function isKernelCrash(error: unknown): boolean {
     if (typeof WebAssembly !== "undefined" && error instanceof WebAssembly.RuntimeError) return true;
     return KERNEL_CRASH.test(errorText(error));
 }
+
+let sharedKernelCrashed = false;
+
+/**
+ * Records that the SHARED kernel crashed in this session (a sandbox kernel's crash does not
+ * count: it is thrown away). Nothing re-instantiates the shared kernel, so from here on every
+ * kernel call may fail in its own way until the app restarts — opening a document in the same
+ * session reads its geometry through that damaged kernel, which is why a load or a save after
+ * a crash says so.
+ */
+export function noteKernelCrash(): void {
+    sharedKernelCrashed = true;
+}
+
+/** Whether the shared kernel crashed in this session (see `noteKernelCrash`). */
+export function kernelCrashedThisSession(): boolean {
+    return sharedKernelCrashed;
+}
+
+/** Runs `action` with crashes it causes NOT recorded — a sandbox kernel's run. */
+export function withoutKernelCrashNote<T>(action: () => T): T {
+    const before = sharedKernelCrashed;
+    try {
+        return action();
+    } finally {
+        sharedKernelCrashed = before;
+    }
+}
+
+/** Tests only: forgets a recorded crash. */
+export function resetKernelCrashNote(): void {
+    sharedKernelCrashed = false;
+}

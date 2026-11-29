@@ -1,7 +1,15 @@
 // Part of the Chili3d Project, under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
-import { command, errorText, I18n, type I18nKeys, type IDocument, PubSub } from "@chili3d/core";
+import {
+    command,
+    errorText,
+    I18n,
+    type I18nKeys,
+    type IDocument,
+    kernelCrashedThisSession,
+    PubSub,
+} from "@chili3d/core";
 import { DocumentTaskCommand } from "./documentTaskCommand";
 
 @command({
@@ -25,6 +33,12 @@ export class SaveDocument extends DocumentTaskCommand {
             );
             return;
         }
-        PubSub.default.pub("showToast", "toast.document.saved");
+        // A save after a crash writes what the document holds as data — a body's features, the
+        // imported BREP text among them, never touch the kernel — but the same session would read
+        // the file back through the damaged kernel, which is how a saved document "opened empty".
+        PubSub.default.pub(
+            "showToast",
+            kernelCrashedThisSession() ? "toast.document.savedAfterCrash" : "toast.document.saved",
+        );
     }
 }

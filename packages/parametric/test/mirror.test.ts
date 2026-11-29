@@ -259,7 +259,9 @@ describe("mirror feature", () => {
         };
         const body = mirroredBody(plane);
 
-        expect(body.shape.isOk).toBe(false);
+        // a chain that never built shows what the steps before the failing one build
+        expect(body.shape.isOk).toBe(true);
+        expect(body.showsPartialShape).toBe(true);
         expect(body.featureItems()[1].error).toBe("error.feature.planeBodyNotFounderror.feature.mirror");
         expect(mocks.booleanFuse).not.toHaveBeenCalled();
     });
@@ -273,7 +275,9 @@ describe("mirror feature", () => {
         };
         const body = mirroredBody(plane);
 
-        expect(body.shape.isOk).toBe(false);
+        // a chain that never built shows what the steps before the failing one build
+        expect(body.shape.isOk).toBe(true);
+        expect(body.showsPartialShape).toBe(true);
         expect(body.featureItems()[1].error).toBe("error.feature.planeBodyRolledBackerror.feature.mirror");
         expect(mocks.booleanFuse).not.toHaveBeenCalled();
     });
@@ -287,7 +291,9 @@ describe("mirror feature", () => {
         };
         const body = mirroredBody(plane);
 
-        expect(body.shape.isOk).toBe(false);
+        // a chain that never built shows what the steps before the failing one build
+        expect(body.shape.isOk).toBe(true);
+        expect(body.showsPartialShape).toBe(true);
         expect(body.featureItems()[1].error).toBe(
             "error.feature.planeNotFoundAfterRebuilderror.feature.mirror",
         );

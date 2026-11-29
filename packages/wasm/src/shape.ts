@@ -83,8 +83,13 @@ export interface OccShapeOptions {
 }
 
 function occShapeSerialize(target: OccShape): SerializedData {
+    const brep = wasm.Converter.convertToBrep(target.shape);
+    // A damaged kernel (after a crash) can hand back nothing for a shape it still holds; writing
+    // that would replace the stored geometry with an empty body. The save fails instead, and the
+    // copy already stored stays as it was.
+    if (!brep) throw new Error(I18n.translate("error.kernel.shapeNotWritten"));
     return {
-        shape: wasm.Converter.convertToBrep(target.shape),
+        shape: brep,
         id: target.id,
     };
 }

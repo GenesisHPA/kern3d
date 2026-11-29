@@ -23,6 +23,7 @@ import {
     Serializer,
     VariableTable,
 } from "@chili3d/core";
+import { reportDocumentLoad } from "./documentLoadReport";
 import { Picker } from "./picker";
 import { SelectionManager } from "./selectionManager";
 
@@ -161,6 +162,9 @@ export class Document extends Observable implements IDocument {
 
         await document.modelManager.deserialize(data["models"]);
         document.history.disabled = false;
+        // A body whose chain fails on open shows only the steps before the failure (or nothing,
+        // when the first one fails): that must be said, not look like a fine — or empty — file.
+        reportDocumentLoad(document);
         return document;
     }
 }

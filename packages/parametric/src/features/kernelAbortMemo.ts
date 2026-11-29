@@ -14,9 +14,42 @@ import { I18n, type IShape, isKernelCrash, ShapeTypes } from "@chili3d/core";
  * and the hole never landed (measured on a user's 2 712-face STL lamp, 2026-11-29). Remembering
  * the abort keyed by the call's inputs answers the repeat from here, with no kernel call at all.
  */
-const aborted = new Set<string>();
 /** Enough for any session; the oldest entries go first (a `Set` keeps insertion order). */
 const MEMO_LIMIT = 256;
+/**
+ * The memo outlives the session: a document saved with such a shell in a body re-ran it on the
+ * next open, in a fresh kernel, and aborted it again — on every open, before the user could get
+ * at the timeline. The keys are plain fingerprints of the inputs, the same in every session.
+ */
+const STORAGE_KEY = "kern3d.kernelAborts";
+const aborted = new Set<string>(loadMemo());
+
+function storage(): Storage | undefined {
+    try {
+        return globalThis.localStorage ?? undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+function loadMemo(): string[] {
+    try {
+        const stored = JSON.parse(storage()?.getItem(STORAGE_KEY) ?? "[]");
+        return Array.isArray(stored)
+            ? stored.filter((x): x is string => typeof x === "string").slice(-MEMO_LIMIT)
+            : [];
+    } catch {
+        return [];
+    }
+}
+
+function saveMemo(): void {
+    try {
+        storage()?.setItem(STORAGE_KEY, JSON.stringify([...aborted]));
+    } catch {
+        // a full or refused store only costs the next session one more attempt
+    }
+}
 
 /** Whether a kernel call's error is a crash/abort (the wrapper's translated text or the raw one). */
 export function isKernelAbortError(error: string): boolean {
@@ -55,9 +88,17 @@ export function rememberKernelAbort(key: string): void {
     aborted.delete(key);
     aborted.add(key);
     while (aborted.size > MEMO_LIMIT) aborted.delete(aborted.values().next().value!);
+    saveMemo();
 }
 
 /** Tests only: forgets every remembered abort. */
 export function clearKernelAborts(): void {
     aborted.clear();
+    saveMemo();
+}
+
+/** Tests only: re-reads the memo from storage, as a new session does. */
+export function reloadKernelAbortsForTests(): void {
+    aborted.clear();
+    for (const key of loadMemo()) aborted.add(key);
 }

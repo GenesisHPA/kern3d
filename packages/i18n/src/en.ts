@@ -334,6 +334,8 @@ export default {
             "The geometry kernel could not perform the operation: the geometry is too complex for it — e.g. a body made of STL triangles. Try other values or «Rebuild as features» first. If odd errors follow, save your work and restart the app.",
         "error.kernel.crashed":
             "The geometry kernel crashed and its memory may be damaged. Save your work and restart the app.",
+        "error.kernel.shapeNotWritten":
+            "the geometry kernel is damaged and does not hand back a body's geometry — the document was not overwritten, the copy saved before is intact. Restart the app",
         "error.offsetFace.zero": "Offset Face: the distance is 0, so nothing moves",
         "error.offsetFace.noInput": "Offset Face requires a preceding feature",
         "error.offsetFace.noFaces": "Offset Face requires at least one face",
@@ -1215,6 +1217,30 @@ export default {
         "toast.document.noActivated": "No document activated",
         "toast.document.saveFailed{0}": "Save failed: {0}. Use “Save To File” to keep your work.",
         "toast.document.saved": "Document saved",
+        "toast.importedOnly.noShape{0}{1}": "“{0}” does not suit “{1}”: the body did not build.",
+        "toast.importedOnly.notImported{0}{1}":
+            "“{0}” does not suit “{1}”: it needs a body imported from STL or STEP.",
+        "toast.importedOnly.builtOn{0}{1}{2}":
+            "“{0}” does not suit “{1}”: the body already has operations after the import ({2}). It needs a freshly imported body with no later operations — import the file again, or delete those operations in the body's tree.",
+        "toast.importedOnly.none{0}":
+            "Nothing in the document suits “{0}”: it needs a body freshly imported from STL or STEP with no later operations (moves, shells, holes…). Import the file again, or delete the later operations in the body's tree.",
+        "toast.makeEditable.notImported{0}":
+            "“{0}” does not suit: “Make Editable” works on an imported body (STEP, IGES, STL) not made editable yet.",
+        "toast.makeEditable.none":
+            "No imported body in the document is left to make editable: every body already edits by operations.",
+        "toast.scan.notMesh{0}": "“{0}” does not suit: it needs a mesh (a scan) or a built body.",
+        "toast.scan.noMesh": "Nothing in the document for this tool: import a scan (STL, OBJ, PLY) first.",
+        "prompt.select.importedBodies": "Select imported bodies and confirm (Enter); Esc cancels",
+        "progress.preparing": "Preparing…",
+        "toast.document.openedWithErrors{0}": "The document opened with errors: {0}",
+        "toast.document.featureFailed{0}{1}":
+            "operation “{0}” in body “{1}” did not build — the body is shown without it and the operations after it; fix or delete it in the body's tree",
+        "toast.document.bodyFailed{0}{1}": "body “{1}” did not build — its operation “{0}” already fails",
+        "toast.document.moreErrors{0}": "and {0} more",
+        "toast.document.restartAfterCrash":
+            "The geometry kernel crashed in this session, so the document may have been read wrongly. Its data is intact: restart the app and open the document again.",
+        "toast.document.savedAfterCrash":
+            "Document saved. The geometry kernel crashed in this session — restart the app before opening the document: in a damaged kernel it can open empty.",
         "toast.downloading": "Downloading",
         "toast.excuting{0}": "Excuting {0}",
         "toast.fail": "Fail",
@@ -2273,14 +2299,14 @@ export default {
         "command.scan.sectionSketch": "Mesh Section → Sketch",
         "scan.section.offset": "Offset",
         "scan.section.sketchName{0}": "{0} — section",
-        "prompt.select.scanMesh": "Select a mesh or body",
+        "prompt.select.scanMesh": "Select a mesh or body; Esc cancels",
         "toast.scan.section.empty":
             "The plane does not cut the mesh (or the section does not close: fill the holes with «Scan clean-up»)",
         "toast.scan.section.unfitted": "The section could not be fitted to lines and arcs",
         "toast.scan.section{0}{1}{2}": "Section sketch: {0} loop(s), tolerance {1} mm, not fitted: {2}",
         "command.scan.deviationMap": "Deviation Map",
-        "prompt.select.scanBody": "Select the body to colour by its deviation",
-        "prompt.select.scanReference": "Select the reference mesh (the scan)",
+        "prompt.select.scanBody": "Select the body to colour by its deviation; Esc cancels",
+        "prompt.select.scanReference": "Select the reference mesh (the scan); Esc cancels",
         "toast.scan.deviation.noReference": "No reference mesh to compare with",
         "scan.deviation.legend{0}{1}{2}{3}{4}":
             "Deviation, mm\nmax {0} / {1}\nmean |d| {2}\nwithin ±{4}: {3}%",

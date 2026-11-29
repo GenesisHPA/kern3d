@@ -503,7 +503,9 @@ describe("ParametricBodyNode", () => {
             { id: "f2", type: "fillet", radius: 2, edges: [circleRef] },
         ]);
 
-        expect(body.shape.isOk).toBe(false);
+        // a chain that never built shows what the steps before the failing one build
+        expect(body.shape.isOk).toBe(true);
+        expect(body.showsPartialShape).toBe(true);
         expect(mocks.prism).toHaveBeenCalledTimes(1);
 
         void body.shape;

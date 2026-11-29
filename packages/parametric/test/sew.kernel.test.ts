@@ -97,8 +97,10 @@ describe("sew feature", () => {
             { id: "s1", type: "sew" },
         ]);
 
-        // Constructed with the failing feature: the chain result itself is the error.
-        expect(body.shape.isOk).toBe(false);
+        // Constructed with the failing feature: nothing to keep, so the input is shown.
+        // a chain that never built shows what the steps before the failing one build
+        expect(body.shape.isOk).toBe(true);
+        expect(body.showsPartialShape).toBe(true);
         expect(body.featureItems()[1].error).toBe("error.feature.sewExpectsFacesShellsThereNothing");
     });
 
@@ -109,7 +111,9 @@ describe("sew feature", () => {
             { id: "s1", type: "sew", tolerance: 0 } satisfies SewFeatureData as any,
         ]);
 
-        expect(body.shape.isOk).toBe(false);
+        // a chain that never built shows what the steps before the failing one build
+        expect(body.shape.isOk).toBe(true);
+        expect(body.showsPartialShape).toBe(true);
         expect(body.featureItems()[1].error).toBe("error.feature.sewRequiresPositiveTolerance");
     });
 

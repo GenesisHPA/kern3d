@@ -439,7 +439,9 @@ describe("pattern feature", () => {
         const source = sourceBody();
         const body = patternedBody({ mode: "linear", ...patch }, source.id);
 
-        expect(body.shape.isOk).toBe(false);
+        // a chain that never built shows what the steps before the failing one build
+        expect(body.shape.isOk).toBe(true);
+        expect(body.showsPartialShape).toBe(true);
         expect(body.featureItems()[1].error).toBe(message);
     });
 
@@ -447,7 +449,9 @@ describe("pattern feature", () => {
         const source = sourceBody();
         const body = patternedBody({ mode: "circular", count: 3, angle: 0 }, source.id);
 
-        expect(body.shape.isOk).toBe(false);
+        // a chain that never built shows what the steps before the failing one build
+        expect(body.shape.isOk).toBe(true);
+        expect(body.showsPartialShape).toBe(true);
         expect(body.featureItems()[1].error).toBe("error.feature.patternAngleMustNonZero");
     });
 
@@ -521,7 +525,9 @@ describe("pattern feature", () => {
     ])("curve rejects %o with '%s'", (patch, message) => {
         const body = curvePatternBody(lPath(), patch as Partial<CurvePatternFeatureData> & { count: number });
 
-        expect(body.shape.isOk).toBe(false);
+        // a chain that never built shows what the steps before the failing one build
+        expect(body.shape.isOk).toBe(true);
+        expect(body.showsPartialShape).toBe(true);
         expect(body.featureItems()[1].error).toBe(message);
     });
 
@@ -533,7 +539,9 @@ describe("pattern feature", () => {
 
         const body = curvePatternBody(detached, { count: 2 });
 
-        expect(body.shape.isOk).toBe(false);
+        // a chain that never built shows what the steps before the failing one build
+        expect(body.shape.isOk).toBe(true);
+        expect(body.showsPartialShape).toBe(true);
         expect(body.featureItems()[1].error).toBe("error.feature.patternPathEdgesMustConnectEnd");
     });
 
@@ -551,7 +559,9 @@ describe("pattern feature", () => {
         ]);
         expect(source.shape.isOk).toBe(true);
 
-        expect(body.shape.isOk).toBe(false);
+        // a chain that never built shows what the steps before the failing one build
+        expect(body.shape.isOk).toBe(true);
+        expect(body.showsPartialShape).toBe(true);
         expect(body.featureItems()[1].error).toBe("error.feature.patternPathBodyNotFound");
     });
 

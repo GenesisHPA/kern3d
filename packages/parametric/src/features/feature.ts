@@ -3,6 +3,7 @@
 
 import {
     type Continuity,
+    errorText,
     type FeatureParameter,
     I18n,
     type I18nKeys,
@@ -10,8 +11,11 @@ import {
     type IEdge,
     type IFace,
     type IShape,
+    isKernelCrash,
     type JoinType,
+    Logger,
     type Matrix4,
+    noteKernelCrash,
     type ParameterValue,
     primaryAncestors,
     Result,
@@ -1324,7 +1328,17 @@ export function evaluateFeature(feature: FeatureData, context: FeatureContext): 
     const handler = handlers.get(feature.type);
     if (handler === undefined)
         return Result.err(I18n.translate("error.feature.unknownFeatureType{0}", feature.type));
-    return handler.evaluate(feature, context);
+    try {
+        return handler.evaluate(feature, context);
+    } catch (error) {
+        // A kernel call a handler makes without a wrapper (reading the imported BREP, say) throws
+        // straight through on a damaged kernel; out of a body's rebuild that left the body — and
+        // a document being opened — with nothing at all. It is this feature's failure instead.
+        if (!isKernelCrash(error)) return Result.err(errorText(error));
+        noteKernelCrash();
+        Logger.warn(`feature ${feature.type} ${feature.id}: ${errorText(error)}`);
+        return Result.err(I18n.translate("error.kernel.crashed"));
+    }
 }
 
 /**

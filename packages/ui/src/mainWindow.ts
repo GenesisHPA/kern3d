@@ -9,6 +9,7 @@ import {
     type IApplication,
     type IWindow,
     isKernelCrash,
+    noteKernelCrash,
     PubSub,
     Ribbon,
     RibbonTab,
@@ -95,7 +96,12 @@ export class MainWindow extends HTMLElement implements IWindow {
      * should be saved and the app restarted. The status bar still keeps the raw text.
      */
     private static readonly displayError = (message: string) => {
-        Toast.error(isKernelCrash(message) ? I18n.translate("error.kernel.crashed") : message);
+        if (!isKernelCrash(message)) {
+            Toast.error(message);
+            return;
+        }
+        noteKernelCrash();
+        Toast.error(I18n.translate("error.kernel.crashed"));
     };
 
     private _initEventHandlers(app: IApplication) {

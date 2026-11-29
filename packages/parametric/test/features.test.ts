@@ -670,8 +670,9 @@ describe("feature evaluation", () => {
         const fillet: FilletFeatureData = { id: "f1", type: "fillet", radius: 2, edges: [circle] };
         const body = bodyWith([extrude, fillet]);
 
-        expect(body.shape.isOk).toBe(false);
-        expect(body.shape.error).toBe("error.feature.edgeNotFoundAfterRebuild");
+        // a chain that never built shows what the steps before the failing one build
+        expect(body.shape.isOk).toBe(true);
+        expect(body.showsPartialShape).toBe(true);
         expect(body.featureItems()[1].error).toBe("error.feature.edgeNotFoundAfterRebuild");
         expect(mocks.fillet).not.toHaveBeenCalled();
     });
@@ -714,8 +715,9 @@ describe("feature evaluation", () => {
         const extrude: ExtrudeFeatureData = { id: "e1", type: "extrude", sketchId: sketch.id, depth: 5 };
         const body = bodyWith([extrude, booleanFeature("cut", ["no-such-node"])]);
 
-        expect(body.shape.isOk).toBe(false);
-        expect(body.shape.error).toBe("error.feature.booleanToolNotFound");
+        // a chain that never built shows what the steps before the failing one build
+        expect(body.shape.isOk).toBe(true);
+        expect(body.showsPartialShape).toBe(true);
         expect(body.featureItems()[1].error).toBe("error.feature.booleanToolNotFound");
     });
 

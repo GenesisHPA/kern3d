@@ -1,7 +1,7 @@
 // Part of the Chili3d Project, under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
-import { I18n, PubSub } from "@chili3d/core";
+import { I18n, noteKernelCrash, PubSub, resetKernelCrashNote } from "@chili3d/core";
 import { createMockApplication, createMockDocument } from "@chili3d/core/test-utils";
 import { describe, expect, test } from "@rstest/core";
 import { SaveDocument } from "../../../src/commands/application/saveDocument";
@@ -188,6 +188,20 @@ describe("SaveDocument callback", () => {
             expect(state.toastChannel).toBe("showToast");
             expect(state.toastMessage).toBe("toast.document.saved");
         } finally {
+            restore();
+        }
+    });
+
+    test("after a kernel crash in the session the save still writes, and says to restart before re-opening", async () => {
+        const { state, app, restore } = setupCallbackTest();
+        noteKernelCrash();
+        try {
+            await new SaveDocument().execute(app);
+            await state.callback!();
+            expect(state.saveCalled).toBe(true);
+            expect(state.toastMessage).toBe("toast.document.savedAfterCrash");
+        } finally {
+            resetKernelCrashNote();
             restore();
         }
     });

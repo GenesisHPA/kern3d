@@ -156,6 +156,15 @@ export interface ParametricBodyNodeOptions {
     id?: string;
 }
 
+/** The step a chain run stopped at, and what the run had built before it. */
+interface FailedStep {
+    readonly feature: FeatureData;
+    readonly error: string;
+    /** The shape entering the failing step — undefined when it is the first one. */
+    readonly input: IShape | undefined;
+    readonly timeline: FeatureTimelineState[];
+}
+
 /** What a chain run resolved per feature, keyed by feature id — what `refreshAnchoredRefs` reads. */
 interface ResolvedByFeature {
     readonly profiles: Map<string, ProfileRef[]>;
@@ -371,6 +380,8 @@ export class ParametricBodyNode
     private _syncingTools = false;
     /** False until the first evaluation; see the `shape` getter. */
     private _evaluated = false;
+    /** See `abandonChain`: the shape on display stops before a failing step. */
+    private _partialShape = false;
     /**
      * Runtime-only session state (never serialized, never transacted): when set,
      * `evaluateChain` replays only the features before this index. The sketch editor
@@ -408,7 +419,8 @@ export class ParametricBodyNode
         if (!result.isOk) return false;
         this.shape = result;
         this.document.visual.update();
-        return true;
+        // a fallback that stops before a failing step is not the requested position either
+        return !this._partialShape;
     }
 
     // ------------------------------------------------------------------ Persisted rollback bar
@@ -1232,6 +1244,11 @@ export class ParametricBodyNode
             (!this._evaluated || (!this._dormant && this.hasNewReferences()))
         ) {
             this._shape = this.generateShape();
+        } else if (!this._isDisposed && this._partialShape && !this._dormant && this.hasNewReferences()) {
+            // The fallback shape of a chain that stopped at a step whose input was not loaded
+            // yet (document load order): the full chain may build now.
+            const next = this.generateShape();
+            if (next.isOk) this.setShape(next);
         }
         return this._shape;
     }
@@ -1382,7 +1399,8 @@ export class ParametricBodyNode
                 this.refreshConsumedTools(feature);
                 const step = this.evaluateFeatureStep(feature, scope, input, faceIds, edgeIds, nextCache);
                 if (!step.isOk) {
-                    return this.abandonChain(feature, step.error, nextCache, features, resolved.unresolved);
+                    const failed = { feature, error: step.error, input, timeline };
+                    return this.abandonChain(failed, nextCache, features, resolved.unresolved);
                 }
                 input = step.value.shape;
                 faceIds = step.value.faceIds;
@@ -1393,6 +1411,7 @@ export class ParametricBodyNode
             this._timeline.endRun();
         }
         this._timeline.commit(nextCache, timeline, this.currentShape());
+        this._partialShape = false;
         this.refreshAnchoredRefs(resolved.profiles, resolved.edges, resolved.targets);
         this.markUnresolvedInputs(resolved.unresolved);
         this.markUnresolvedExternalRefs(features);
@@ -1410,19 +1429,41 @@ export class ParametricBodyNode
      * path installs at its end) as well as the sketch-level ones: they describe what the
      * features ahead of the failure already reached, not the chain run, and one failing feature
      * would otherwise wipe them off the other rows.
+     *
+     * A body with NO earlier shape on display (a document being opened, whose chain runs for
+     * the first time) has nothing to keep, and leaving it at the error showed nothing at all —
+     * a saved document opened empty although every feature, the imported BREP included, was in
+     * the file. Such a body shows what the steps BEFORE the failing one build instead (the same
+     * when the shape on display is already such a fallback): the failing row carries the error,
+     * and the features after it are simply not reached. The stored refs are not re-anchored to
+     * that partial run — it is not the chain the features describe.
      */
     private abandonChain(
-        feature: FeatureData,
-        error: string,
+        failed: FailedStep,
         nextCache: FeatureCacheEntry[],
         features: FeatureData[],
         unresolved: ReadonlyMap<string, UnresolvedInputs>,
     ): Result<IShape> {
+        const { feature, error, input } = failed;
         this._featureErrors.set(feature.id, String(error));
-        this._timeline.discard(nextCache, this.currentShape());
+        const showPrefix = input !== undefined && (!this._shape.isOk || this._partialShape);
+        if (showPrefix) {
+            this._timeline.commit(nextCache, failed.timeline, this.currentShape());
+            this._partialShape = true;
+        } else {
+            this._timeline.discard(nextCache, this.currentShape());
+        }
         this.markUnresolvedInputs(unresolved);
         this.markUnresolvedExternalRefs(features);
-        return Result.err(error);
+        return showPrefix ? Result.ok(input) : Result.err(error);
+    }
+
+    /**
+     * Whether the shape on display is the fallback `abandonChain` installs — what the steps
+     * before a failing one build, for a body that had no full shape to keep.
+     */
+    get showsPartialShape(): boolean {
+        return this._partialShape;
     }
 
     /**

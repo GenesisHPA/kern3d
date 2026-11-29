@@ -21,6 +21,7 @@ import {
     type Line,
     Logger,
     MathUtils,
+    noteKernelCrash,
     type OffsetFaceProblem,
     type OffsetMode,
     type Plane,
@@ -71,6 +72,7 @@ function ensureOccShape(shapes: IShape | IShape[]): TopoDS_Shape[] {
  */
 export function kernelCallError(errorString: string, err: unknown): string {
     if (!isKernelCrash(err)) return `${errorString}: ${err}`;
+    noteKernelCrash();
     Logger.warn(`${errorString}: ${err}`);
     return /Aborted\(/.test(errorText(err))
         ? I18n.translate("error.kernel.aborted")

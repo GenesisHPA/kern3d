@@ -20,6 +20,14 @@ export class Toast {
         Toast.display(style.warning, message);
     };
 
+    /**
+     * Two seconds read a short notice, not a sentence saying what failed and what to do (a
+     * document opened with errors, a kernel crash): longer messages stay up longer, to a cap.
+     */
+    static duration(message: string): number {
+        return Math.min(12_000, Math.max(2000, message.length * 55));
+    }
+
     private static display(type: string, message: string) {
         if (Toast._lastToast) {
             clearTimeout(Toast._lastToast[0]);
@@ -32,7 +40,7 @@ export class Toast {
             window.setTimeout(() => {
                 toast.remove();
                 Toast._lastToast = undefined;
-            }, 2000),
+            }, Toast.duration(message)),
             toast,
         ];
     }

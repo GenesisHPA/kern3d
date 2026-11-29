@@ -1,7 +1,7 @@
 // Part of the Chili3d Project, under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
-import { errorText, isKernelCrash } from "@chili3d/core";
+import { errorText, isKernelCrash, withoutKernelCrashNote } from "@chili3d/core";
 import MainModuleFactory, { type MainModule } from "../lib/chili-wasm";
 
 declare global {
@@ -58,7 +58,7 @@ export async function runInSandboxKernel<T>(action: () => T): Promise<SandboxRes
     const shared = global.wasm;
     global.wasm = sandbox;
     try {
-        return { ok: true, value: action() };
+        return { ok: true, value: withoutKernelCrashNote(action) };
     } catch (error) {
         return {
             ok: false,
@@ -101,7 +101,7 @@ export class KernelSandbox {
         const shared = global.wasm;
         global.wasm = this.module;
         try {
-            return { ok: true, value: action() };
+            return { ok: true, value: withoutKernelCrashNote(action) };
         } catch (error) {
             const crashed = isKernelCrash(error);
             if (crashed) this.alive = false;
