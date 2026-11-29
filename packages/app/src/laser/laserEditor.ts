@@ -20,7 +20,8 @@ import { exportEzd } from "./ezdExport";
 import { importEzd } from "./ezdImport";
 import { framePaths } from "./framePaths";
 import { bodyOutline, drawingSheet, faceOutline, type ModelView } from "./fromModel";
-import { type Affine, apply, type Bounds, invert, type LaserPath, type Pt } from "./geometry";
+import { type Affine, apply, type Bounds, invert, type LaserPath, maxScale, type Pt } from "./geometry";
+import { DEFAULT_STITCH_TOLERANCE, stitchPaths } from "./hatch";
 import { hatchTogether } from "./hatchGroup";
 import { BeamAnimation, type BeamProgress } from "./laserBeam";
 import {
@@ -1286,17 +1287,31 @@ export class LaserEditor {
     }
 
     private vectorElement(o: Extract<LaserObject, { kind: "vector" }>): SVGGraphicsElement {
-        const d = pathData(o.paths);
         const fill = o.op.mode === "fill";
-        const e = svgElement("path", {
-            d,
-            fill: fill ? "rgba(25,113,194,0.18)" : "none",
-            "fill-rule": "evenodd",
-            stroke: MODE_COLORS[o.op.mode],
-            "stroke-width": 1.2,
-            "vector-effect": "non-scaling-stroke",
-        });
-        e.setAttribute("transform", matrixAttribute(objectMatrix(o)));
+        const m = objectMatrix(o);
+        const outline = (d: string, filled: boolean) =>
+            svgElement("path", {
+                d,
+                fill: filled ? "rgba(25,113,194,0.18)" : "none",
+                "fill-rule": "evenodd",
+                stroke: MODE_COLORS[o.op.mode],
+                "stroke-width": 1.2,
+                "vector-effect": "non-scaling-stroke",
+            });
+        // a fill tints what it will hatch: the stitched loops, not the strokes left open
+        const stitched = fill
+            ? stitchPaths(
+                  o.paths,
+                  (o.op.fillStitch ?? DEFAULT_STITCH_TOLERANCE) / Math.max(maxScale(m), 1e-9),
+              )
+            : undefined;
+        let e: SVGGraphicsElement;
+        if (stitched === undefined || stitched.open.length === 0) e = outline(pathData(o.paths), fill);
+        else {
+            e = svgElement("g");
+            e.append(outline(pathData(stitched.loops), true), outline(pathData(stitched.open), false));
+        }
+        e.setAttribute("transform", matrixAttribute(m));
         return e;
     }
 
