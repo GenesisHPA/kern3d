@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
+    I18n,
     type IEdge,
     type IFace,
     type IShape,
@@ -1066,7 +1067,7 @@ describe("ShapeFactory — feature operations", () => {
             const boxValue = factory.box(plane, 10, 10, 10).value;
             const result = factory.fillet(boxValue, [999], 5);
             expect(result.isOk).toBe(false);
-            expect(result.error).toContain("Fillet Error");
+            expect(result.error).toBe(I18n.translate("error.kernel.aborted"));
         });
     });
 
@@ -1102,7 +1103,7 @@ describe("ShapeFactory — feature operations", () => {
             const boxValue = factory.box(plane, 10, 10, 10).value;
             const result = factory.chamfer(boxValue, [999], 5);
             expect(result.isOk).toBe(false);
-            expect(result.error).toContain("Chamfer Error");
+            expect(result.error).toBe(I18n.translate("error.kernel.aborted"));
         });
     });
 
@@ -1655,14 +1656,14 @@ describe("ShapeFactory — convertShapeResult error catching", () => {
         const boxValue = factory.box(plane, 10, 10, 10).value;
         const result = factory.fillet(boxValue, [999], 5);
         expect(result.isOk).toBe(false);
-        expect(result.error).toContain("Fillet Error");
+        expect(result.error).toBe(I18n.translate("error.kernel.aborted"));
     });
 
     test("should return error when WASM throws on chamfer with invalid edge", () => {
         const boxValue = factory.box(plane, 10, 10, 10).value;
         const result = factory.chamfer(boxValue, [999], 5);
         expect(result.isOk).toBe(false);
-        expect(result.error).toContain("Chamfer Error");
+        expect(result.error).toBe(I18n.translate("error.kernel.aborted"));
     });
 
     test("should throw error on removeSubShape with non-OccShape", () => {
