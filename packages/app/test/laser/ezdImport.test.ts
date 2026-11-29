@@ -258,7 +258,9 @@ describe("EZD import", () => {
         expect(o.op.fillInterval).toBe(0.05);
         expect(o.op.fillAngle).toBe(45);
         expect(objectPens).toEqual([0]);
-        expect(warnings).toEqual(["hatch-auto-rotate-ignored:h"]);
+        // EzCAD's per-mark turn arrives as the turn per pass
+        expect(o.op.fillAngleStep).toBe(45);
+        expect(warnings).toEqual([]);
     });
 
     test("a text followed by its hatch at the same place takes the hatch's glyph outlines", () => {

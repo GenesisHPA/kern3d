@@ -4,11 +4,14 @@
 import { BARCODE_FORMATS } from "./barcodeShape";
 import { QR_LEVELS } from "./barcodes";
 import type { ModelView } from "./fromModel";
+import { transformPaths } from "./geometry";
+import { DEFAULT_STITCH_TOLERANCE, stitchPaths } from "./hatch";
 import {
     DITHER_KINDS,
     type LaserJobData,
     type LaserObject,
     type LaserOperation,
+    objectMatrix,
     RASTER_MODES,
     type RasterSettings,
 } from "./laserData";
@@ -55,6 +58,8 @@ export interface LaserJobPanelHost {
     select(id: string | undefined, additive?: boolean): void;
     alignSelected(align: Align, toBed: boolean): void;
     distributeSelected(axis: "x" | "y"): void;
+    /** «Штриховать вместе»: the selected vector objects merged into one fill (inner outlines → holes). */
+    hatchTogether(): void;
     /** A batch: the selection copied into a grid, numbered copy by copy if asked. */
     arraySelected(columns: number, rows: number, gapX: number, gapY: number, numbered: boolean): void;
     /** Power × speed squares with their values written beside, on the bed's top-left. */
@@ -361,6 +366,20 @@ export class LaserJobPanel {
                     { className: style.buttons },
                     button("laser.distribute.x", () => this.host.distributeSelected("x")),
                     button("laser.distribute.y", () => this.host.distributeSelected("y")),
+                ),
+            );
+        const ids = new Set(this.host.selectedIds);
+        const vectors = this.host.data.objects.filter((o) => ids.has(o.id) && o.kind === "vector");
+        if (vectors.length > 1)
+            rows.push(
+                el(
+                    "div",
+                    { className: style.buttons },
+                    button(
+                        "laser.hatchTogether",
+                        () => this.host.hatchTogether(),
+                        "laser.hatchTogether.hint",
+                    ),
                 ),
             );
         return rows;
@@ -944,8 +963,8 @@ export class LaserJobPanel {
     }
 
     /**
-     * The text's hatch, here with the text (it is also the operation's «Заливка»): on/off, the
-     * spacing and angle, the outline traced after it. Single-line letters have no inside.
+     * The text's hatch, here with the text (it is also the operation's «Заливка», whose settings —
+     * spacing, angle, cross, outline… — follow under «Режим»). Single-line letters have no inside.
      */
     private textHatchRows(shape: Extract<LaserShape, { type: "text" }>): HTMLElement[] {
         const o = this.host.data.objects.find((x) => x.id === this.host.selection);
@@ -962,34 +981,6 @@ export class LaserJobPanel {
             row(
                 "laser.text.hatch.on",
                 checkbox(on, (v) => editOp((x) => (x.mode = v ? "fill" : "line"))),
-            ),
-        );
-        if (!on) return rows;
-        rows.push(
-            el(
-                "div",
-                { className: style.pair },
-                row(
-                    "laser.fillInterval",
-                    numberField(
-                        op.fillInterval,
-                        (v) => editOp((x) => (x.fillInterval = Math.max(0.005, v))),
-                        {
-                            min: 0.005,
-                            step: 0.01,
-                        },
-                    ),
-                ),
-                row(
-                    "laser.fillAngle",
-                    numberField(op.fillAngle, (v) => editOp((x) => (x.fillAngle = v))),
-                ),
-            ),
-            row(
-                "laser.text.hatch.outline",
-                checkbox(op.fillOutline === true, (v) =>
-                    editOp((x) => (x.fillOutline = v ? true : undefined)),
-                ),
             ),
         );
         return rows;
@@ -1083,20 +1074,97 @@ export class LaserJobPanel {
                 checkbox(op.air, (v) => edit((x) => (x.air = v))),
             ),
         );
-        if (op.mode === "fill") {
-            rows.push(
+        if (op.mode === "fill") rows.push(...this.fillRows(o, edit));
+        if (op.mode === "image") rows.push(...this.rasterSection(op.raster));
+        rows.push(...this.materialRows(op));
+        return rows;
+    }
+
+    /**
+     * A fill's hatch, EzCAD-style: spacing and angle, a cross at +90°, a turn per pass, the edge
+     * offset, the outline (before or after), one-way lines, and the gap stitch with what it left open.
+     */
+    private fillRows(o: LaserObject, edit: (f: (op: LaserOperation) => void) => void): HTMLElement[] {
+        const op = o.op;
+        const rows: HTMLElement[] = [
+            el(
+                "div",
+                { className: style.pair },
                 row(
                     "laser.fillInterval",
-                    numberField(op.fillInterval, (v) => edit((x) => (x.fillInterval = v)), { min: 0.01 }),
+                    numberField(op.fillInterval, (v) => edit((x) => (x.fillInterval = Math.max(0.005, v))), {
+                        min: 0.005,
+                        step: 0.01,
+                    }),
                 ),
                 row(
                     "laser.fillAngle",
                     numberField(op.fillAngle, (v) => edit((x) => (x.fillAngle = v))),
                 ),
+            ),
+            row(
+                "laser.fillCross",
+                checkbox(op.fillCross === true, (v) => edit((x) => (x.fillCross = v ? true : undefined))),
+            ),
+            el(
+                "div",
+                { className: style.pair },
+                row(
+                    "laser.fillAngleStep",
+                    numberField(op.fillAngleStep ?? 0, (v) =>
+                        edit((x) => (x.fillAngleStep = v === 0 ? undefined : v)),
+                    ),
+                ),
+                row(
+                    "laser.fillEdgeOffset",
+                    numberField(
+                        op.fillEdgeOffset ?? 0,
+                        (v) => edit((x) => (x.fillEdgeOffset = v > 0 ? v : undefined)),
+                        { min: 0, step: 0.05 },
+                    ),
+                ),
+            ),
+            row(
+                "laser.fillOutline",
+                checkbox(op.fillOutline === true, (v) => edit((x) => (x.fillOutline = v ? true : undefined))),
+            ),
+        ];
+        if (op.fillOutline === true)
+            rows.push(
+                row(
+                    "laser.fillOutlineFirst",
+                    checkbox(op.fillOutlineFirst === true, (v) =>
+                        edit((x) => (x.fillOutlineFirst = v ? true : undefined)),
+                    ),
+                ),
             );
+        rows.push(
+            row(
+                "laser.fillUnidirectional",
+                checkbox(op.fillUnidirectional === true, (v) =>
+                    edit((x) => (x.fillUnidirectional = v ? true : undefined)),
+                ),
+            ),
+            row(
+                "laser.fillStitch",
+                numberField(
+                    op.fillStitch ?? DEFAULT_STITCH_TOLERANCE,
+                    (v) => edit((x) => (x.fillStitch = Math.max(0, v))),
+                    { min: 0, step: 0.05 },
+                ),
+            ),
+        );
+        if (o.kind === "vector") {
+            const onBed = transformPaths(o.paths, objectMatrix(o));
+            const { loops, open } = stitchPaths(onBed, op.fillStitch ?? DEFAULT_STITCH_TOLERANCE);
+            rows.push(
+                el("div", { className: style.muted, textContent: t("laser.fill.closed", loops.length) }),
+            );
+            if (open.length > 0)
+                rows.push(
+                    el("div", { className: style.warning, textContent: t("laser.fill.open", open.length) }),
+                );
         }
-        if (op.mode === "image") rows.push(...this.rasterSection(op.raster));
-        rows.push(...this.materialRows(op));
         return rows;
     }
 

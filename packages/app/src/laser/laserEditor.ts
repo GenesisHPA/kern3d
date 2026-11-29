@@ -21,6 +21,7 @@ import { importEzd } from "./ezdImport";
 import { framePaths } from "./framePaths";
 import { bodyOutline, drawingSheet, faceOutline, type ModelView } from "./fromModel";
 import { type Affine, apply, type Bounds, invert, type LaserPath, type Pt } from "./geometry";
+import { hatchTogether } from "./hatchGroup";
 import { BeamAnimation, type BeamProgress } from "./laserBeam";
 import {
     defaultOperation,
@@ -528,6 +529,17 @@ export class LaserEditor {
         this.render();
     }
 
+    /** «Штриховать вместе»: the selected vector objects become one fill; the merged one is selected. */
+    hatchTogetherSelected() {
+        const count = this.selectedObjects().filter((o) => o.kind === "vector").length;
+        const merged = hatchTogether(this.data, this.selectedIds);
+        if (merged === undefined) return;
+        this.selection = merged.id;
+        this.commit();
+        this.render();
+        PubSub.default.pub("showToast", "laser.hatchTogether.done" as never, count);
+    }
+
     distributeSelected(axis: "x" | "y") {
         distributeObjects(this.selectedObjects(), axis);
         this.commit();
@@ -882,6 +894,7 @@ export class LaserEditor {
             select: (id, additive) => this.select(id, additive),
             alignSelected: (align, toBed) => this.alignSelected(align, toBed),
             distributeSelected: (axis) => this.distributeSelected(axis),
+            hatchTogether: () => this.hatchTogetherSelected(),
             makeTestMatrix: (spec) => void this.makeTestMatrix(spec),
             arraySelected: (columns, rows, gapX, gapY, numbered) =>
                 this.arraySelected(columns, rows, gapX, gapY, numbered),
@@ -2468,6 +2481,8 @@ const EZD_WARNINGS = [
     "hidden-object-skipped",
     "too-many-pens",
     "pulse-width-not-written",
+    "hatch-open-paths",
+    "hatch-order-not-written",
 ];
 
 export function ezdWarnings(warnings: readonly string[]): string {

@@ -165,7 +165,8 @@ describe("EZD export", () => {
 
     test("round trip: the import reads back the same outlines, operations and hatch", () => {
         const out = exportEzd(job(), jczProfile());
-        expect(out.warnings).toEqual([]);
+        // the fill holds an open stroke no stitch can close: written as it is, and said so
+        expect(out.warnings).toEqual(["hatch-open-paths:two"]);
         expect(out.written).toBe(3);
         const back = importEzd(out.bytes);
         expect(back).not.toBeUndefined();
@@ -212,6 +213,7 @@ describe("EZD export", () => {
             "hidden-object-skipped:square",
             "empty-object-skipped:blank",
             "image-skipped:pic",
+            "hatch-open-paths:two",
         ]);
     });
 

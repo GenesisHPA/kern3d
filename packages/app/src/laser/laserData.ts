@@ -72,6 +72,18 @@ export interface LaserOperation {
     fillAngle: number;
     /** Fill: the outline traced after the hatch (a clean edge, as EzCAD's «обвести контур»). */
     fillOutline?: boolean;
+    /** Fill: the outline burnt before the hatch instead of after it. */
+    fillOutlineFirst?: boolean;
+    /** Fill: a second set of lines at +90° (cross-hatch, EzCAD's «крест»). */
+    fillCross?: boolean;
+    /** Fill: degrees the hatch turns on each pass (EzCAD's «автоповорот»); absent = 0. */
+    fillAngleStep?: number;
+    /** Fill: the hatch kept this far inside every outline, mm; absent = 0. */
+    fillEdgeOffset?: number;
+    /** Fill: open paths whose ends are this close are joined into loops first, mm; absent = 0.1. */
+    fillStitch?: number;
+    /** Fill: every line burnt the same way (no zig-zag). */
+    fillUnidirectional?: boolean;
     raster: RasterSettings;
     /** Galvo (JCZ): pulse frequency, kHz. */
     frequency: number;
@@ -235,6 +247,12 @@ function finite(value: unknown, fallback: number): number {
     return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
+/** A finite number (at least `min`, when given), or absent. */
+function optionalNumber(value: unknown, min?: number): number | undefined {
+    if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+    return min === undefined ? value : Math.max(min, value);
+}
+
 function oneOf<T extends string>(value: unknown, options: readonly T[], fallback: T): T {
     return options.includes(value as T) ? (value as T) : fallback;
 }
@@ -252,6 +270,12 @@ function parseOperation(raw: Partial<LaserOperation> | undefined, mode: LaserMod
         fillInterval: finite(raw?.fillInterval, base.fillInterval),
         fillAngle: finite(raw?.fillAngle, base.fillAngle),
         fillOutline: raw?.fillOutline === true ? true : undefined,
+        fillOutlineFirst: raw?.fillOutlineFirst === true ? true : undefined,
+        fillCross: raw?.fillCross === true ? true : undefined,
+        fillAngleStep: optionalNumber(raw?.fillAngleStep),
+        fillEdgeOffset: optionalNumber(raw?.fillEdgeOffset, 0),
+        fillStitch: optionalNumber(raw?.fillStitch, 0),
+        fillUnidirectional: raw?.fillUnidirectional === true ? true : undefined,
         frequency: finite(raw?.frequency, base.frequency),
         pen: typeof raw?.pen === "string" ? raw.pen : "",
         raster: {

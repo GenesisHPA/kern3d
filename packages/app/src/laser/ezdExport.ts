@@ -9,7 +9,7 @@
 // of the section's first 16 bytes.
 
 import { type Bounds, isEmpty, type LaserPath, type Pt, pathsBounds, transformPaths } from "./geometry";
-import { hatchPaths } from "./hatch";
+import { DEFAULT_STITCH_TOLERANCE, fillPlan, stitchPaths } from "./hatch";
 import { penOf } from "./jczProgram";
 import {
     type LaserJobData,
@@ -330,12 +330,36 @@ function group(w: EzdWriter, pen: number, label: string, b: Bounds, children: ((
 const HATCH_ARGS =
     "NgAAAAQAAAAAAAAABAAAAAEAAAAEAAAAAAAAAAQAAABMAAAACAAAAAAAAAAAAAAACAAAALgehetRuJ4/CAAAAAAAAAAAAAAACAAAAAAAAAAAAAAACAAAAAAAAAAA0HRABAAAAAAAAAAEAAAAAAAAAAQAAADNAAAACAAAAAAAAAAAAAAACAAAAAAAAAAAAPA/CAAAAAAAAAAAAAAACAAAAAAAAAAAAAAACAAAAAAAAAAA0HRABAAAAAEAAAAIAAAAAAAAAACAQkAIAAAAAAAAAACAQkAEAAAAAAAAAAQAAAAAAAAABAAAAM0AAAAIAAAAAAAAAAAAAAAIAAAAAAAAAAAA8D8IAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAIAAAAAAAAAADQdEAIAAAAAAAAAACAQkAIAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAIAAAAAAAAAAAA4D8IAAAAAAAAAAAA4D8IAAAAAAAAAAAA4D8IAAAAn9m0xsaJZT8IAAAAGQAZABkAWT8IAAAAGQAZABkAWT8EAAAAAAAAAAQAAAABAAAABAAAAAEAAAAEAAAAAQAAAAQAAAAAAAAABAAAAAAAAAAEAAAAAAAAAAgAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAA==";
 
-/** Hatch 1 only: on, our pen, spacing and angle, the outline pass when asked, no per-mark rotation. */
-export function hatchArgs(pen: number, interval: number, angle: number, outline = false): Uint8Array[] {
+export interface HatchArgOptions {
+    /** «обвести контур»: the outline marked with the hatch. */
+    outline?: boolean;
+    /** The type word's cross-hatch bit: hatch 1 also at +90°. */
+    cross?: boolean;
+    /** Degrees added to the angle after every mark (EzCAD's «автоповорот»). */
+    angleStep?: number;
+    /** The hatch kept this far inside the outline, mm. */
+    edgeOffset?: number;
+}
+
+/** The cross-hatch bit of a hatch's type word (as the reader takes it). */
+export const HATCH_CROSS = 0x400;
+
+/** Hatch 1 only: on, our pen, spacing and angle, the outline pass, cross, auto-rotate and edge offset. */
+export function hatchArgs(
+    pen: number,
+    interval: number,
+    angle: number,
+    options: HatchArgOptions | boolean = {},
+): Uint8Array[] {
+    const o = typeof options === "boolean" ? { outline: options } : options;
     const f = splitStruct(base64Bytes(HATCH_ARGS));
-    f[0] = i32Field(outline ? 1 : 0); // «обвести контур»: the outline marked with the hatch
+    const type = new DataView(f[3].buffer, f[3].byteOffset, 4).getInt32(0, true);
+    f[0] = i32Field(o.outline === true ? 1 : 0);
     f[1] = i32Field(1);
     f[2] = i32Field(pen);
+    f[3] = i32Field(o.cross === true ? type | HATCH_CROSS : type & ~HATCH_CROSS);
+    // hatch n: enable, pen, type, edge offset, spacing, start and end offset, angle (as the reader's sets)
+    f[4] = f64Field(Math.max(0, o.edgeOffset ?? 0));
     f[5] = f64Field(interval);
     f[8] = f64Field(angle);
     f[9] = i32Field(0); // hatch 2 and 3 off
@@ -344,7 +368,7 @@ export function hatchArgs(pen: number, interval: number, angle: number, outline 
     f[21] = i32Field(pen);
     f[16] = f64Field(angle);
     f[27] = f64Field(angle);
-    f[18] = f64Field(0); // no auto-rotate
+    f[18] = f64Field(o.angleStep ?? 0); // hatch 1's per-mark turn
     f[19] = f64Field(0);
     f[28] = f64Field(0);
     return f;
@@ -371,10 +395,15 @@ function writeOutlines(w: EzdWriter, p: Placed, label: string) {
 }
 
 /** A fill: a hatch holding the outlines (grouped) and, after its record, the lines EzCAD would cache. */
-function writeHatch(w: EzdWriter, p: Placed) {
+function writeHatch(w: EzdWriter, p: Placed, warnings: string[]) {
     const op = p.object.op;
     const angle = op.fillAngle + p.object.angle;
     const b = pathsBounds(p.paths);
+    // EzCAD hatches closed curves: the loops the stitch made, the strokes it could not close as they are
+    const { loops, open } = stitchPaths(p.paths, op.fillStitch ?? DEFAULT_STITCH_TOLERANCE);
+    if (open.length > 0) warnings.push(`hatch-open-paths:${p.object.name}`);
+    if (op.fillUnidirectional === true || op.fillOutlineFirst === true)
+        warnings.push(`hatch-order-not-written:${p.object.name}`);
     w.i32(TYPE_HATCH);
     header(w, p.pen, TYPE_HATCH, p.object.name, centre(b));
     w.i32(1);
@@ -383,11 +412,19 @@ function writeHatch(w: EzdWriter, p: Placed) {
         p.pen,
         "",
         b,
-        p.paths.map((path) => () => curve(w, p.pen, "", path)),
+        [...loops, ...open].map((path) => () => curve(w, p.pen, "", path)),
     );
-    w.struct(hatchArgs(p.pen, op.fillInterval, angle, op.fillOutline === true));
-    const lines = hatchPaths(p.paths, op.fillInterval, angle).map(
-        (s): LaserPath => ({ points: [s.from, s.to], closed: false }),
+    w.struct(
+        hatchArgs(p.pen, op.fillInterval, angle, {
+            outline: op.fillOutline === true,
+            cross: op.fillCross === true,
+            angleStep: op.fillAngleStep,
+            edgeOffset: op.fillEdgeOffset,
+        }),
+    );
+    // the cached lines are the first pass as Kern3D burns it (stitched, offset, crossed)
+    const lines = fillPlan(p.paths, op, p.object.angle).hatch.map(
+        (points): LaserPath => ({ points, closed: false }),
     );
     const lineBounds = lines.length > 0 ? pathsBounds(lines) : b;
     group(
@@ -500,7 +537,7 @@ export function exportEzd(job: LaserJobData, profile: MachineProfile): EzdExport
 
     const stream = new EzdWriter();
     for (const p of placed) {
-        if (p.object.op.mode === "fill") writeHatch(stream, p);
+        if (p.object.op.mode === "fill") writeHatch(stream, p, warnings);
         else writeOutlines(stream, p, p.object.name);
     }
     stream.i32(0);

@@ -2,7 +2,7 @@
 // See LICENSE file in the project root for full license information.
 
 import { apply, type Bounds, isEmpty, type Pt, transformPaths } from "./geometry";
-import { hatchPaths } from "./hatch";
+import { fillPlan } from "./hatch";
 import {
     jobBounds,
     type LaserImageObject,
@@ -97,18 +97,21 @@ function vectorLines(o: LaserVectorObject, w: GcodeWriter, profile: MachineProfi
     }
 }
 
-function fillLines(o: LaserVectorObject, w: GcodeWriter, profile: MachineProfile) {
+/** One pass of a fill; returns how many open paths could not be closed (and were not filled). */
+function fillLines(o: LaserVectorObject, w: GcodeWriter, profile: MachineProfile, pass: number): number {
     const paths = transformPaths(o.paths, objectMatrix(o));
     const s = sOf(o, profile);
-    for (const segment of hatchPaths(paths, o.op.fillInterval, o.op.fillAngle + o.angle)) {
-        w.rapid(segment.from);
-        w.cut(segment.to, s, o.op.speed);
-    }
-    if (o.op.fillOutline !== true) return;
-    for (const trace of orderPaths(paths, w.position)) {
-        w.rapid(trace[0]);
-        for (let k = 1; k < trace.length; k++) w.cut(trace[k], s, o.op.speed);
-    }
+    const plan = fillPlan(paths, o.op, o.angle, pass);
+    const trace = (lines: readonly Pt[][]) => {
+        for (const line of lines) {
+            w.rapid(line[0]);
+            for (let k = 1; k < line.length; k++) w.cut(line[k], s, o.op.speed);
+        }
+    };
+    if (o.op.fillOutlineFirst === true) trace(plan.outline);
+    trace(plan.hatch);
+    if (o.op.fillOutlineFirst !== true) trace(plan.outline);
+    return plan.open;
 }
 
 /** One raster line's runs of equal power: [startColumn, endColumn (exclusive), S]. */
@@ -216,8 +219,10 @@ export function generateGcode(
                     break;
                 }
                 rasterLines(o, image, w, profile);
-            } else if (o.op.mode === "fill") fillLines(o, w, profile);
-            else vectorLines(o, w, profile);
+            } else if (o.op.mode === "fill") {
+                if (fillLines(o, w, profile, pass) > 0 && !warnings.includes("laser.warn.openPaths"))
+                    warnings.push("laser.warn.openPaths");
+            } else vectorLines(o, w, profile);
         }
         if (o.op.air) w.raw("M9");
     }

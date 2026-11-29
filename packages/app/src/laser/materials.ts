@@ -18,6 +18,28 @@ export interface MaterialPreset {
     fillInterval: number;
     fillAngle: number;
     air: boolean;
+    /** The hatch's further settings (absent in a preset saved before them = off / default). */
+    fillCross?: boolean;
+    fillAngleStep?: number;
+    fillEdgeOffset?: number;
+    fillStitch?: number;
+    fillOutline?: boolean;
+    fillOutlineFirst?: boolean;
+    fillUnidirectional?: boolean;
+}
+
+/** The optional hatch fields a preset carries, as the operation keeps them. */
+const HATCH_FLAGS = ["fillCross", "fillOutline", "fillOutlineFirst", "fillUnidirectional"] as const;
+const HATCH_NUMBERS = ["fillAngleStep", "fillEdgeOffset", "fillStitch"] as const;
+
+function hatchFields(x: any): Partial<MaterialPreset> {
+    const out: Partial<MaterialPreset> = {};
+    for (const k of HATCH_FLAGS) if (x?.[k] === true) out[k] = true;
+    for (const k of HATCH_NUMBERS) {
+        const v = x?.[k];
+        if (typeof v === "number" && Number.isFinite(v)) out[k] = k === "fillAngleStep" ? v : Math.max(0, v);
+    }
+    return out;
 }
 
 const STORAGE_KEY = "kern3d.laser.materials";
@@ -43,6 +65,7 @@ export function parseMaterials(json: string | null | undefined): MaterialPreset[
                 fillInterval: finite(x.fillInterval, 0.05),
                 fillAngle: finite(x.fillAngle, 0),
                 air: x.air === true,
+                ...hatchFields(x),
             }));
     } catch {
         return [];
@@ -92,6 +115,7 @@ export function presetOf(name: string, op: LaserOperation): MaterialPreset {
         fillInterval: op.fillInterval,
         fillAngle: op.fillAngle,
         air: op.air,
+        ...hatchFields(op),
     };
 }
 
@@ -104,6 +128,8 @@ export function applyMaterial(op: LaserOperation, m: MaterialPreset) {
     op.fillInterval = m.fillInterval;
     op.fillAngle = m.fillAngle;
     op.air = m.air;
+    for (const k of HATCH_FLAGS) op[k] = m[k] === true ? true : undefined;
+    for (const k of HATCH_NUMBERS) op[k] = m[k];
     if (op.mode !== "image" && m.mode !== "image") op.mode = m.mode;
 }
 

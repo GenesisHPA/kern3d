@@ -6,7 +6,7 @@
 // MIT-licensed MeerK40t balor driver and galvoplotter — see THIRD_PARTY_NOTICES.md.
 
 import { apply, type Pt, transformPaths } from "./geometry";
-import { hatchPaths } from "./hatch";
+import { fillPlan, fillPolylines, passesDiffer } from "./hatch";
 import type { JczPen, JczSettings } from "./jczSettings";
 import {
     type LaserImageObject,
@@ -98,17 +98,24 @@ export class GalvoMapper {
 }
 
 /** Polylines to burn in job mm, one object's pass: outlines, hatch lines, or raster runs. */
-export function burnPolylines(o: LaserObject, image: GrayImage | undefined): Pt[][] {
+export function burnPolylines(o: LaserObject, image: GrayImage | undefined, pass = 0): Pt[][] {
     if (o.kind === "image") return image === undefined ? [] : rasterRuns(o, image);
     const paths = transformPaths(o.paths, objectMatrix(o));
-    if (o.op.mode === "fill") {
-        const hatch = hatchPaths(paths, o.op.fillInterval, o.op.fillAngle + o.angle).map((s) => [
-            s.from,
-            s.to,
-        ]);
-        return o.op.fillOutline === true ? [...hatch, ...orderPaths(paths)] : hatch;
-    }
+    if (o.op.mode === "fill") return fillPolylines(paths, o.op, o.angle, pass);
     return orderPaths(paths);
+}
+
+/** The polylines of each pass: worked out once, or per pass when the hatch turns between them. */
+export function passPolylines(o: LaserObject, image: GrayImage | undefined): (pass: number) => Pt[][] {
+    const first = burnPolylines(o, image, 0);
+    if (!passesDiffer(o.op)) return () => first;
+    return (pass) => (pass === 0 ? first : burnPolylines(o, image, pass));
+}
+
+/** How many open paths of a fill no stitch closed (left unfilled). */
+export function openFillPaths(o: LaserObject): number {
+    if (o.kind !== "vector" || o.op.mode !== "fill") return 0;
+    return fillPlan(transformPaths(o.paths, objectMatrix(o)), { ...o.op, fillOutline: false }, o.angle).open;
 }
 
 /**
@@ -248,9 +255,11 @@ export function jczProgram(
         for (const c of settingsCommands(o, jcz)) w.push(c);
         const pen = penOf(jcz, o.op.pen);
         const speed = Math.max(1e-6, o.op.speed / 60);
-        const lines = rotaryLines(burnPolylines(o, image), step);
+        const linesOf = passPolylines(o, image);
+        if (openFillPaths(o) > 0 && !warnings.includes("laser.warn.openPaths"))
+            warnings.push("laser.warn.openPaths");
         for (let pass = 0; pass < Math.max(1, o.op.passes); pass++) {
-            for (const line of lines) {
+            for (const line of rotaryLines(linesOf(pass), step)) {
                 if (line.length < 2) continue;
                 const [sx, sy] = mapper.map(line[0]);
                 seconds += Math.hypot(line[0].x - head.x, line[0].y - head.y) / jcz.jumpSpeed;

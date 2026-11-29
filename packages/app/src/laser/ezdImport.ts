@@ -246,6 +246,8 @@ export interface EzdHatch {
     /** EzCAD's "auto rotate": degrees added after every mark (not reproduced). */
     angleStep: number;
     crosshatch: boolean;
+    /** The hatch kept this far inside the outline, mm. */
+    edgeOffset: number;
     markContours: boolean;
     /** Values that were guessed, not read (the V1 layout keeps no spacing). */
     guessed: boolean;
@@ -456,12 +458,12 @@ function readHatch(r: EzdReader, o: EzdObject) {
     else if (a.length >= 42) {
         // hatch n's enable, pen, type, spacing, angle and per-mark angle step sit at these fields
         const sets = [
-            [1, 2, 3, 5, 8, 18],
-            [9, 10, 11, 13, 16, 19],
-            [20, 21, 22, 24, 27, 28],
+            [1, 2, 3, 5, 8, 18, 4],
+            [9, 10, 11, 13, 16, 19, 12],
+            [20, 21, 22, 24, 27, 28, 23],
         ];
         const enabled = sets.filter(([en]) => num(a, en) !== 0);
-        const [, pen, type, space, angle, step] = enabled[0] ?? sets[0];
+        const [, pen, type, space, angle, step, edge] = enabled[0] ?? sets[0];
         o.hatch = {
             index: enabled.length === 0 ? 0 : sets.indexOf(enabled[0]) + 1,
             enabled: enabled.length,
@@ -470,6 +472,7 @@ function readHatch(r: EzdReader, o: EzdObject) {
             angle: lineAngle(num(a, angle)),
             angleStep: num(a, step),
             crosshatch: (num(a, type) & 0x400) !== 0,
+            edgeOffset: Math.max(0, num(a, edge) || 0),
             markContours: num(a, 0) !== 0,
             guessed: enabled.length === 0,
         };
@@ -491,6 +494,7 @@ function oldHatch(a: Uint8Array[], pen: number): EzdHatch {
         angle: ok ? lineAngle(v.getInt32(112, false)) : 0,
         angleStep: 0,
         crosshatch: ok ? (v.getUint32(8, false) & 0x400) !== 0 : false,
+        edgeOffset: 0,
         markContours: (a[0]?.[0] ?? 0) !== 0,
         guessed: true,
     };
@@ -824,12 +828,14 @@ function hatchObject(
         return vectorObject(name, got.paths, operationOf(pens[o.pen], "fill"), o.hidden);
     }
     if (hatch.guessed) warnings.push(`hatch-settings-guessed:${name}`);
-    if (hatch.crosshatch) warnings.push(`hatch-crosshatch-single-angle:${name}`);
     if (hatch.enabled > 1) warnings.push(`hatch-extra-patterns-ignored:${name}`);
-    if (hatch.angleStep !== 0) warnings.push(`hatch-auto-rotate-ignored:${name}`);
     const op = operationOf(pens[hatch.pen], "fill");
     op.fillInterval = hatch.interval > 0 ? hatch.interval : op.fillInterval;
     op.fillAngle = hatch.angle;
+    // the cross-hatch bit and the per-mark turn: Kern3D's cross and its turn per pass
+    if (hatch.crosshatch) op.fillCross = true;
+    if (hatch.angleStep !== 0) op.fillAngleStep = hatch.angleStep;
+    if (hatch.edgeOffset > 0) op.fillEdgeOffset = hatch.edgeOffset;
     // EzCAD's «обвести контур»: the outline traced with the hatch
     if (hatch.markContours) op.fillOutline = true;
     return vectorObject(name, got.paths, op, o.hidden);

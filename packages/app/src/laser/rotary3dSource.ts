@@ -1,7 +1,7 @@
 // Part of the Kern3D project (based on Chili3D), under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
-import { burnPolylines } from "./jczProgram";
+import { passPolylines } from "./jczProgram";
 import type { LaserJobData } from "./laserData";
 import type { GrayImage } from "./raster";
 import { mmPerDegree, type RotaryJob } from "./rotary";
@@ -31,9 +31,9 @@ export function rotary3dSource(
         if (o.kind === "image" && image === undefined) continue;
         const speed = Math.max(1e-6, o.op.speed / 60);
         const shift = rotary.mode === "index" ? (o.rotaryAngle ?? 0) * perDegree - centerY : -bed.minY;
-        const own = burnPolylines(o, image).filter((l) => l.length > 1);
+        const own = passPolylines(o, image);
         for (let pass = 0; pass < Math.max(1, o.op.passes); pass++) {
-            for (const l of own) {
+            for (const l of own(pass).filter((x) => x.length > 1)) {
                 let length = 0;
                 const points = l.map((p, i) => {
                     if (i > 0) length += Math.hypot(p.x - l[i - 1].x, p.y - l[i - 1].y);
