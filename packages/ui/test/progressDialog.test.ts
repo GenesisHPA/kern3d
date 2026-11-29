@@ -95,4 +95,51 @@ describe("progress window", () => {
         expect(String(errors[0])).toContain("boom");
         expect(dialog()).toBeNull();
     });
+
+    test("the task starts only after the window had a frame to paint in", async () => {
+        // a lamp STL's rebuild starts with seconds of synchronous work: begun before the first
+        // frame, the window was not drawn until it ended (the app looked hung, 2026-11-29)
+        const frames: FrameRequestCallback[] = [];
+        const original = globalThis.requestAnimationFrame;
+        globalThis.requestAnimationFrame = (callback) => {
+            frames.push(callback);
+            return frames.length;
+        };
+        try {
+            let started = false;
+            const running = showProgress(async () => {
+                started = true;
+            }, "command.modify.rebuildFromMesh");
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            expect(dialog()).not.toBeNull();
+            expect(started).toBe(false);
+            for (const callback of frames.splice(0)) callback(performance.now());
+            await running;
+            expect(started).toBe(true);
+        } finally {
+            globalThis.requestAnimationFrame = original;
+        }
+    });
+
+    test("a report gives the window a frame when the task has run 100 ms without one", async () => {
+        let frames = 0;
+        const original = globalThis.requestAnimationFrame;
+        globalThis.requestAnimationFrame = (callback) => {
+            frames++;
+            return setTimeout(() => callback(performance.now()), 0) as unknown as number;
+        };
+        try {
+            await showProgress(async (progress) => {
+                const before = frames;
+                await progress.report(0.1);
+                expect(frames).toBe(before);
+                const until = Date.now() + 120;
+                while (Date.now() < until) {}
+                await progress.report(0.2);
+                expect(frames).toBe(before + 1);
+            }, "command.modify.rebuildFromMesh");
+        } finally {
+            globalThis.requestAnimationFrame = original;
+        }
+    });
 });

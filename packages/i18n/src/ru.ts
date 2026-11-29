@@ -237,6 +237,10 @@ export default {
         "stl.stage.surface": "Проверка поверхности",
         "stl.stage.pieces{0}{1}": "Сложные участки, ось {0} из {1}",
         "stl.stage.part{0}{1}{2}": "Деталь {0} из {1}: {2}",
+        "stl.stage.views{0}{1}": "Сверка по видам детали: {0} из {1}",
+        "stl.stage.viewHull": "Тело по видам детали",
+        "stl.stage.findHoles": "Поиск отверстий",
+        "stl.stage.holes{0}{1}": "Отверстия: {0} из {1}",
         "toast.rebuildFromMesh.failed{0}":
             "Не удалось перестроить достаточно точно (отклонение {0} %); тело оставлено как было",
         "toast.recoverCylinders{0}": "Тел с восстановленными цилиндрами: {0}",
@@ -1074,6 +1078,7 @@ export default {
         "toast.scan.noMesh":
             "В документе нет сетки или тела для этого инструмента — сначала импортируйте скан (STL, OBJ, PLY).",
         "prompt.select.importedBodies": "Выберите импортированные тела и подтвердите (Enter); Esc — отмена",
+        "toast.pick.confirm{0}": "Выбрано: {0}. Нажмите Enter, чтобы начать, или выберите ещё; Esc — отмена",
         "progress.preparing": "Подготовка…",
         "toast.document.openedWithErrors{0}": "Документ открыт с ошибками: {0}",
         "toast.document.featureFailed{0}{1}":

@@ -16,6 +16,32 @@ function taskbar(value: number) {
 /** Longest the task may run without giving the browser a frame, ms. */
 const YIELD_EVERY = 100;
 
+/**
+ * Resolves once the browser has drawn a frame: the next animation frame, then a task after it (the
+ * paint happens between the two). A timer alone does not promise a paint — a window shown right
+ * before a long synchronous step could stay unpainted through it. A hidden window gets no frames:
+ * then the timer.
+ */
+export function nextFrame(fallbackMs = 100): Promise<void> {
+    return new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+            if (done) return;
+            done = true;
+            resolve();
+        };
+        const timer = setTimeout(finish, fallbackMs);
+        if (typeof requestAnimationFrame === "function") {
+            requestAnimationFrame(() =>
+                setTimeout(() => {
+                    clearTimeout(timer);
+                    finish();
+                }, 0),
+            );
+        }
+    });
+}
+
 function clock(ms: number) {
     const s = Math.floor(ms / 1000);
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -82,7 +108,7 @@ export async function showProgress(task: (progress: IProgress) => Promise<void>,
             if (key !== undefined) stage.textContent = I18n.translate(key, ...stageArgs);
             // a frame for the window (and the «Отмена» click) at most every YIELD_EVERY ms
             if (Date.now() - lastYield >= YIELD_EVERY) {
-                await new Promise((resolve) => setTimeout(resolve, 16));
+                await nextFrame();
                 lastYield = Date.now();
             }
         },
@@ -95,8 +121,9 @@ export async function showProgress(task: (progress: IProgress) => Promise<void>,
     };
 
     taskbar(0.01);
-    // let the window paint before the task's first long synchronous step
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // the window painted («Подготовка…») before the task's first long synchronous step
+    await nextFrame();
+    lastYield = Date.now();
     try {
         await task(progress);
     } catch (error) {

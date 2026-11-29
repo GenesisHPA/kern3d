@@ -317,6 +317,10 @@ export default {
         "stl.stage.surface": "Checking the surface",
         "stl.stage.pieces{0}{1}": "Complex areas, axis {0} of {1}",
         "stl.stage.part{0}{1}{2}": "Part {0} of {1}: {2}",
+        "stl.stage.views{0}{1}": "Checking against the part's views: {0} of {1}",
+        "stl.stage.viewHull": "Body from the part's views",
+        "stl.stage.findHoles": "Looking for holes",
+        "stl.stage.holes{0}{1}": "Holes: {0} of {1}",
         "toast.rebuildFromMesh.failed{0}":
             "Could not rebuild closely enough ({0} % off); the body is left as it was",
         "toast.recoverCylinders{0}": "Bodies with recovered cylinders: {0}",
@@ -1231,6 +1235,7 @@ export default {
         "toast.scan.notMesh{0}": "“{0}” does not suit: it needs a mesh (a scan) or a built body.",
         "toast.scan.noMesh": "Nothing in the document for this tool: import a scan (STL, OBJ, PLY) first.",
         "prompt.select.importedBodies": "Select imported bodies and confirm (Enter); Esc cancels",
+        "toast.pick.confirm{0}": "Selected: {0}. Press Enter to start, or select more; Esc cancels",
         "progress.preparing": "Preparing…",
         "toast.document.openedWithErrors{0}": "The document opened with errors: {0}",
         "toast.document.featureFailed{0}{1}":

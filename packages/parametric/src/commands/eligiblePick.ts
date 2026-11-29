@@ -9,6 +9,7 @@ import {
     type I18nKeys,
     type IDocument,
     type INode,
+    NodeUtils,
     PubSub,
 } from "@chili3d/core";
 import { ParametricBodyNode } from "../parametricBodyNode";
@@ -23,6 +24,11 @@ export interface EligiblePickOptions {
     readonly multi?: boolean;
     /** Excluded from the picker and from the candidates (e.g. the body already chosen). */
     readonly exclude?: (node: INode) => boolean;
+    /**
+     * With nothing selected and exactly one usable node in the document, take it without a pick:
+     * there is nothing to choose, and a pick that waits for a click and then for Enter looked hung.
+     */
+    readonly takeSole?: boolean;
 }
 
 /**
@@ -41,15 +47,20 @@ export interface EligiblePickOptions {
 export async function pickEligibleNodes(document: IDocument, options: EligiblePickOptions): Promise<INode[]> {
     const usable = (node: INode) =>
         !(options.exclude?.(node) ?? false) && options.refusal(node) === undefined;
-    const selected = document.selection.getSelectedNodes().filter((node) => !options.exclude?.(node));
+    const selected = document.selection
+        .getSelectedNodes()
+        .filter((node) => !options.exclude?.(node))
+        .flatMap((node) => insideGroup(node, usable));
     const chosen = selected.filter(usable);
     if (chosen.length > 0) return options.multi === true ? chosen : chosen.slice(0, 1);
     if (selected.length > 0)
         PubSub.default.pub("showToast", "error.default:{0}", options.refusal(selected[0]));
-    if (document.modelManager.findNodes(usable).length === 0) {
+    const candidates = document.modelManager.findNodes(usable);
+    if (candidates.length === 0) {
         if (selected.length === 0) PubSub.default.pub("showToast", "error.default:{0}", options.none());
         return [];
     }
+    if (selected.length === 0 && options.takeSole === true && candidates.length === 1) return candidates;
     if (selected.length > 0) document.selection.clearSelection();
     return pickWithReasons(document, options, usable);
 }
@@ -61,7 +72,12 @@ async function pickWithReasons(
 ): Promise<INode[]> {
     const explain = (selected: INode[]) => {
         const refused = selected.filter((node) => !usable(node));
-        if (refused.length === 0) return;
+        if (refused.length === 0) {
+            // a multi pick ends on Enter, not on the click: say so, or the click seems to do nothing
+            if (options.multi === true && selected.length > 0)
+                PubSub.default.pub("showToast", "toast.pick.confirm{0}", selected.length);
+            return;
+        }
         const reason = options.refusal(refused[0]);
         if (reason !== undefined) PubSub.default.pub("showToast", "error.default:{0}", reason);
         document.selection.setSelectedNodes(refused, true);
@@ -76,6 +92,16 @@ async function pickWithReasons(
     } finally {
         document.selection.onNodeChanged.remove(explain);
     }
+}
+
+/**
+ * A selected group (an STL or STEP import arrives as one, named after the file) stands for the
+ * usable nodes inside it; any other node for itself.
+ */
+function insideGroup(node: INode, usable: (node: INode) => boolean): INode[] {
+    if (usable(node) || !NodeUtils.isLinkedListNode(node)) return [node];
+    const inner = NodeUtils.findNodes(node, usable);
+    return inner.length > 0 ? inner : [node];
 }
 
 /** How many later operations the refusal names before it stops listing. */
@@ -116,5 +142,6 @@ export function pickImportedOnly(document: IDocument, command: I18nKeys): Promis
         none: () => I18n.translate("toast.importedOnly.none{0}", I18n.translate(command)),
         prompt: "prompt.select.importedBodies",
         multi: true,
+        takeSole: true,
     });
 }

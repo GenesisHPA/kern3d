@@ -67,13 +67,38 @@ const options = {
 };
 
 function toasts() {
-    const seen: string[] = [];
-    const listener = (_key: string, text: string) => seen.push(text);
+    const seen: (string | number)[] = [];
+    const listener = (_key: string, text: string | number) => seen.push(text as string);
     PubSub.default.sub("showToast", listener as any);
     return { seen, stop: () => PubSub.default.remove("showToast", listener as any) };
 }
 
 describe("pickEligibleNodes", () => {
+    test("nothing selected and one usable node: taken at once when the command asks so (takeSole)", async () => {
+        const { document, nodes, pickNode } = documentWith(["ok1", "b"]);
+        expect(await pickEligibleNodes(document, { ...options, takeSole: true })).toEqual([nodes[0]]);
+        expect(pickNode).not.toHaveBeenCalled();
+        // two to choose from: the pick
+        const two = documentWith(["ok1", "ok2"]);
+        await pickEligibleNodes(two.document, { ...options, takeSole: true });
+        expect(two.pickNode).toHaveBeenCalledTimes(1);
+    });
+
+    test("a selected group stands for the usable nodes inside it (an import arrives in one)", async () => {
+        const { document, nodes, pickNode, selection } = documentWith(["file.stl"]);
+        const inner = new FolderNode({ document, name: "ok-part" });
+        (nodes[0] as FolderNode).add(inner);
+        selection.setSelectedNodes([nodes[0]], false);
+        const t = toasts();
+        try {
+            expect(await pickEligibleNodes(document, options)).toEqual([inner]);
+            expect(pickNode).not.toHaveBeenCalled();
+            expect(t.seen).toEqual([]);
+        } finally {
+            t.stop();
+        }
+    });
+
     test("nothing usable in the document: no picker, a toast saying what is needed", async () => {
         const { document, pickNode } = documentWith(["a", "b"]);
         const t = toasts();
@@ -119,10 +144,11 @@ describe("pickEligibleNodes", () => {
             expect((ru.translation as Record<string, string>)["prompt.select.importedBodies"]).toContain(
                 "Esc",
             );
-            expect(t.seen).toEqual(["no:b"]);
+            // the usable click: the pick ends on Enter, which the toast says
+            expect(t.seen).toEqual(["no:b", 1]);
             // after the pick the listener is gone: a later selection is not policed
             document.selection.setSelectedNodes([nodes[1]], false);
-            expect(t.seen).toEqual(["no:b"]);
+            expect(t.seen).toEqual(["no:b", 1]);
         } finally {
             t.stop();
         }

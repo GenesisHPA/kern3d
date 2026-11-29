@@ -23,7 +23,7 @@ import { dot, meshVolume, soupMesh, type TriMesh, type Vec3, weldTriangles } fro
 import { type EdgeTreatment, type PlannedExtrude, planExtrusions } from "./plan";
 import { meshDifference } from "./raycast";
 import { safeMeshReady, safeTriangles } from "./safeMesh";
-import { type Segment, segmentMesh } from "./segment";
+import { type Segment, segmentMeshAsync } from "./segment";
 import { bandOfEdge, type Sharpened, sharpenMesh } from "./sharpen";
 import { silhouetteHull, silhouetteTrim } from "./silhouette";
 import { frameFor, type SliceFrame, sliceFrames } from "./slices";
@@ -233,6 +233,10 @@ export async function rebuildPart(
     // progress ranges: mesh 0-4 %, axes 4-55 %, corrections 55-75 %, surface and pieces 75-100 %
     await progress.report(0, "stl.stage.analyse");
     const mesh = weldTriangles(soup);
+    // between the long synchronous steps a report: the progress window repaints and «Отмена»
+    // is heard only while the task gives the browser a moment (a fresh lamp STL: 6.7 s here)
+    await progress.report(0.01);
+    progress.throwIfCancelled();
     if (mesh.areas.length === 0 || Math.abs(meshVolume(mesh)) <= 0) {
         return { ratio: 1, firstRatio: 1, features: 0, corrections: 0, error: "empty mesh" };
     }
@@ -241,6 +245,8 @@ export async function rebuildPart(
     const finishBy = t0 + (options.totalBudgetMs ?? 240_000);
     const inTime = () => Date.now() < finishBy;
     const frames = sliceFrames(mesh);
+    await progress.report(0.02);
+    progress.throwIfCancelled();
     // measured against the triangles the part was read from: the kernel's display mesh of the
     // reference solid can lose faces, and a lost face reads as a missing slab of material
     const referenceMesh = mesh;
@@ -251,7 +257,14 @@ export async function rebuildPart(
     const live = new Set<BuiltModel>();
     // the mesh's faces fitted as planes, cylinders, cones…: the holes and the rounds are read off them
     const segments: Segment[] | undefined =
-        options.sharpRounds !== true && options.off?.includes("holes") ? undefined : segmentMesh(mesh, tol);
+        options.sharpRounds !== true && options.off?.includes("holes")
+            ? undefined
+            : await segmentMeshAsync(mesh, tol, async () => {
+                  progress.throwIfCancelled();
+                  await progress.report(0.02);
+              });
+    await progress.report(0.03);
+    progress.throwIfCancelled();
     /** The frames already built without pieces. */
     const tried = new Set<(typeof frames)[number]>();
     /** How long each frame's plain build took, ms: what its pieces build is judged against. */
@@ -563,9 +576,10 @@ export async function rebuildPart(
          * damaged the kernel's heap (UHP_350_Mount), so no corrections follow it. */
         let obliqueTrim = false;
         if (best.sound && viewRatio > goal) {
-            for (const frame of views) {
+            for (const [i, frame] of views.entries()) {
                 if (!inTime() || viewRatio <= goal) break;
                 progress.throwIfCancelled();
+                await progress.report(0.55, "stl.stage.views{0}{1}", i + 1, views.length);
                 const trim = silhouetteTrim(mesh, frame, tol);
                 if (trim === undefined) continue;
                 const before = model.body.features;
@@ -591,11 +605,24 @@ export async function rebuildPart(
         }
         if (viewRatio > goal && inTime() && views.length > 0) {
             // the hull of the views, with the holes the best axis found cut into it
+            progress.throwIfCancelled();
+            await progress.report(0.55, "stl.stage.viewHull");
             const hull = silhouetteHull(mesh, [best.frame, ...views], tol);
             const holes = best.plans.filter((p) => p.operation === "cut" && p.role === "hole" && !p.fromMesh);
             if (hull.length >= 2) {
                 const th = Date.now();
-                const alt = await buildModel(document, [...hull, ...holes], name, tol, reference);
+                const alt = await buildModel(
+                    document,
+                    [...hull, ...holes],
+                    name,
+                    tol,
+                    reference,
+                    undefined,
+                    async () => {
+                        progress.throwIfCancelled();
+                        await progress.report(0.55);
+                    },
+                );
                 live.add(alt);
                 const altShape = bodyShape(alt);
                 const altRatio =
@@ -624,6 +651,8 @@ export async function rebuildPart(
             soundBody(bodyShape(model), partSolids)
         ) {
             const th = Date.now();
+            progress.throwIfCancelled();
+            await progress.report(0.55, "stl.stage.findHoles");
             const holes =
                 segments === undefined
                     ? []
@@ -639,13 +668,15 @@ export async function rebuildPart(
             const longestBuild = Math.max(0, ...buildMs.values());
             const reserve =
                 surfaceNow > 0.02 && referenceFaces <= MAX_PIECES_FACES ? 2 * longestBuild + 30_000 : 0;
-            for (const hole of holes.slice(0, MAX_HOLES)) {
+            const holeList = holes.slice(0, MAX_HOLES);
+            for (const [i, hole] of holeList.entries()) {
                 if (!inTime()) break;
                 if (finishBy - Date.now() < reserve) {
                     REBUILD_DEBUG?.(`holes stopped: ${reserve} ms kept for the surface pass`);
                     break;
                 }
                 progress.throwIfCancelled();
+                await progress.report(0.55, "stl.stage.holes{0}{1}", i + 1, holeList.length);
                 const before = model.body.features;
                 const sketchesBefore = model.sketches.length;
                 for (const plan of hole.plans) appendExtrude(model, document, plan, tol);

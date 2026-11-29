@@ -453,6 +453,38 @@ interface Grown {
 
 /** The mesh's faces (see the module comment); `tol` is the fit tolerance, mm. */
 export function segmentMesh(mesh: TriMesh, tol: number): Segment[] {
+    const steps = segmentSteps(mesh, tol);
+    for (;;) {
+        const next = steps.next();
+        if (next.done === true) return next.value;
+    }
+}
+
+/**
+ * `segmentMesh` giving the browser a frame (`pause`) at least every `every` ms: on a large STL it
+ * runs for seconds (a lamp shade: 5.8 s), and a progress window frozen that long looks hung and
+ * does not hear «Отмена». The same steps, so the same segments.
+ */
+export async function segmentMeshAsync(
+    mesh: TriMesh,
+    tol: number,
+    pause: () => Promise<void>,
+    every = 100,
+): Promise<Segment[]> {
+    const steps = segmentSteps(mesh, tol);
+    let last = Date.now();
+    for (;;) {
+        const next = steps.next();
+        if (next.done === true) return next.value;
+        if (Date.now() - last >= every) {
+            await pause();
+            last = Date.now();
+        }
+    }
+}
+
+/** `segmentMesh`'s work, yielding between steps of its loops (a chance to pause, nothing more). */
+function* segmentSteps(mesh: TriMesh, tol: number): Generator<void, Segment[]> {
     const count = mesh.areas.length;
     const t = mesh.triangles;
     const nv = mesh.positions.length / 3;
@@ -461,6 +493,7 @@ export function segmentMesh(mesh: TriMesh, tol: number): Segment[] {
     const edges = new Map<number, number[]>();
     const key = (a: number, b: number) => (a < b ? a * nv + b : b * nv + a);
     for (let k = 0; k < count; k++) {
+        if ((k & 4095) === 0) yield;
         for (let e = 0; e < 3; e++) {
             const id = key(t[3 * k + e], t[3 * k + ((e + 1) % 3)]);
             const list = edges.get(id);
@@ -484,6 +517,7 @@ export function segmentMesh(mesh: TriMesh, tol: number): Segment[] {
     const order = [...mesh.areas.keys()].sort((a, b) => mesh.areas[b] - mesh.areas[a]);
     for (const seed of order) {
         if (clusterOf[seed] >= 0) continue;
+        yield;
         const n = normalOf(mesh, seed);
         const d = dot(n, vertex(mesh, t[3 * seed]));
         const id = clusters.length;
@@ -529,7 +563,9 @@ export function segmentMesh(mesh: TriMesh, tol: number): Segment[] {
         });
     }
     // borders between clusters: length, bend and convexity
+    let edgeCount = 0;
     for (const [id, list] of edges) {
+        if ((++edgeCount & 4095) === 0) yield;
         if (list.length !== 2) continue;
         const [k1, k2] = list;
         const c1 = clusterOf[k1];
@@ -685,6 +721,7 @@ export function segmentMesh(mesh: TriMesh, tol: number): Segment[] {
     const grownList: Grown[] = [];
     for (const { i, j } of seeds) {
         if (taken[i] >= 0 || taken[j] >= 0) continue;
+        yield;
         let winner: Grown | undefined;
         for (const h of hypotheses(i, j)) {
             const g = grow(h, [i, j]);
@@ -728,6 +765,7 @@ export function segmentMesh(mesh: TriMesh, tol: number): Segment[] {
         );
     };
     for (let c = 0; c < clusters.length; c++) {
+        if ((c & 1023) === 0) yield;
         if (segmentOf[c] >= 0 || !facetLike(c)) continue;
         // a freeform region: the connected gentle facets no primitive took
         const id = segments.length;
@@ -748,6 +786,7 @@ export function segmentMesh(mesh: TriMesh, tol: number): Segment[] {
         }
     }
     for (let c = 0; c < clusters.length; c++) {
+        if ((c & 1023) === 0) yield;
         if (segmentOf[c] >= 0) continue;
         const points = pointsOf([c]);
         const plane = points.length >= 3 ? fitPlane(points) : undefined;

@@ -4,7 +4,7 @@
 import { appendFileSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { type IEdge, type IShape, Plane, ShapeTypes, XYZ } from "@chili3d/core";
+import { type IEdge, type IProgress, type IShape, Plane, ShapeTypes, XYZ } from "@chili3d/core";
 import { createMockApplication, createMockVisualWithDocument, TestDocument } from "@chili3d/core/test-utils";
 import * as wasmKernel from "@chili3d/wasm";
 import { initWasm, OccShapeConverter, ShapeFactory } from "@chili3d/wasm";
@@ -61,6 +61,40 @@ function document() {
     const doc = new TestDocument({ application: createMockApplication() });
     doc.visual = createMockVisualWithDocument(doc) as any;
     return doc;
+}
+
+/**
+ * KERN3D_STL_GAPS=1 (corpus): a progress that logs every stretch longer than 250 ms between two
+ * reports — where the app's progress window would freeze — with where it began and ended.
+ */
+function gapProgress(log: (line: string) => void): IProgress {
+    let last = Date.now();
+    let lastAt = "start";
+    let worst = 0;
+    const where = () =>
+        (new Error().stack ?? "")
+            .split("\n")
+            .slice(3, 5)
+            .map((l) =>
+                l
+                    .trim()
+                    .replace(/^at /, "")
+                    .replace(/\(.*[\\/]/, "("),
+            )
+            .join(" < ");
+    return {
+        async report(_fraction, stage) {
+            const now = Date.now();
+            const at = `${stage ?? "-"} @ ${where()}`;
+            if (now - last > 250) log(`    GAP ${now - last} ms: ${lastAt}  →  ${at}`);
+            worst = Math.max(worst, now - last);
+            last = now;
+            lastAt = at;
+            if (stage === undefined && _fraction >= 1) log(`    GAP worst ${worst} ms`);
+        },
+        cancelled: false,
+        throwIfCancelled: () => {},
+    };
 }
 
 /** The part through STL and back, rebuilt; the report (KERN3D_STL_TRACE=1: the steps printed). */
@@ -219,6 +253,7 @@ describe.skipIf(corpus === undefined)("STL corpus", () => {
         const report = await rebuildPart(document(), trianglesOf(stl), reference.value, path.basename(file), {
             off,
             sharpRounds,
+            progress: process.env["KERN3D_STL_GAPS"] ? gapProgress(log) : undefined,
         });
         setRebuildDebug(undefined);
         if (process.env["KERN3D_STL_SEGMENTS"] && report.model?.body.shape.isOk) {

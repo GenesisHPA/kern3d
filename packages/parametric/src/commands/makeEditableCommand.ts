@@ -126,6 +126,7 @@ async function pickImported(document: IDocument): Promise<INode[]> {
         none: () => I18n.translate("toast.makeEditable.none"),
         prompt: "prompt.select.importedBodies",
         multi: true,
+        takeSole: true,
     });
     return picked.filter(isImportedBody);
 }
