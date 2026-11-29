@@ -230,8 +230,10 @@ export const ParametricRibbonProfiles: RibbonProfileExtra[] = [
                     "modify.align",
                     "assemble.asBuiltJoint",
                     "assemble.driveJoint",
-                    ["modify.move", "modify.rotate", "modify.mirror"],
-                    ["modify.array", "modify.detach", "assemble.activateComponent"],
+                    // the manipulator (Move/Copy) under the name a component turn is looked for by;
+                    // the point-pick Move/Rotate stay on the Modify group
+                    ["assemble.moveRotate", "modify.mirror", "modify.array"],
+                    ["modify.detach", "assemble.activateComponent"],
                 ],
             },
             {

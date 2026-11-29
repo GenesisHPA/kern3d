@@ -1204,6 +1204,7 @@ export default {
         "command.assemble.joint": "Сочленение",
         "command.assemble.asBuiltJoint": "Сочленение по месту",
         "command.assemble.driveJoint": "Привод сочленения",
+        "command.assemble.moveRotate": "Повернуть/сдвинуть",
         "command.assemble.activateComponent": "Активировать компонент",
         "assembly.component": "Компонент",
         "assembly.grounded": "Зафиксирован",

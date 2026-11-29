@@ -1294,6 +1294,7 @@ export const I18N_KEYS = [
     "command.assemble.joint",
     "command.assemble.asBuiltJoint",
     "command.assemble.driveJoint",
+    "command.assemble.moveRotate",
     "command.assemble.activateComponent",
     "assembly.component",
     "assembly.grounded",

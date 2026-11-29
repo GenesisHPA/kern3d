@@ -1392,6 +1392,7 @@ export default {
         "command.assemble.joint": "Joint",
         "command.assemble.asBuiltJoint": "As-built Joint",
         "command.assemble.driveJoint": "Drive Joint",
+        "command.assemble.moveRotate": "Move/Rotate",
         "command.assemble.activateComponent": "Activate Component",
         "assembly.component": "Component",
         "assembly.grounded": "Grounded",

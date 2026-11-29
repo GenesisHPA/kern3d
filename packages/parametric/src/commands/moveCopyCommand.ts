@@ -347,3 +347,10 @@ class MoveCopyConfirmStep implements IStep {
         );
     }
 }
+
+/**
+ * Сборка ▸ «Повернуть/сдвинуть»: the same Move/Copy and its manipulator, under the name someone
+ * turning a component looks for. The point-pick Rotate there was hard to hit (0.9.14 feedback).
+ */
+@command({ key: "assemble.moveRotate", icon: "icon-rotate" })
+export class AssemblyMoveRotateCommand extends MoveCopyCommand {}
