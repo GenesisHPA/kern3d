@@ -305,19 +305,49 @@ export class ParametricBodyNode
         // Insert AT the bar (not at the end) so the move applies to the visible chain
         // only; the bar then moves past it so the features it hides stay hidden.
         // A bar at or past the end is inert — the full chain builds, so append.
-        const index = bar !== undefined && bar < features.length ? bar : features.length;
+        const atBar = bar !== undefined && bar < features.length ? bar : features.length;
+        // A step that does not build stops the chain there: a move recorded after it was never
+        // reached, so the body turned in the preview and stayed put on confirm (a lamp whose
+        // shell had failed, 0.9.14). The move goes in just before that step instead and is told.
+        const failing = this.firstFailingIndex(features, atBar);
+        const index = failing ?? atBar;
         features.splice(index, 0, feature);
         // Move the bar past the new feature BEFORE rebuilding, so one rebuild sees the
         // final list and stop. At/past the end the bar is inert and is cleared, which
         // also handles a stale bar left at the old feature count (e.g. after a removal):
         // otherwise the new feature would land exactly behind it and the move would do
         // nothing while still reporting success.
-        const nextBar = index + 1 >= features.length ? undefined : index + 1;
+        const barAfter = atBar + 1;
+        const nextBar = barAfter >= features.length ? undefined : barAfter;
         if (nextBar !== this.rollbackBarIndex) {
             this.setProperty("rollbackBarIndex", nextBar);
         }
+        if (failing !== undefined) {
+            // the shape on display is the unmoved one: the rebuild that still fails at that step
+            // must show what the steps before it build — the moved body — not keep it
+            this._partialShape = true;
+            const step = features[failing + 1];
+            PubSub.default.pub(
+                "showToast",
+                "toast.body.moveBeforeFailedStep{0}",
+                step.name ?? I18n.translate(this.featureDisplay(step)),
+            );
+        }
         this.setFeaturesEmitShapeChanged(features);
         return true;
+    }
+
+    /** The first active step before `stop` whose last run failed, or undefined. */
+    private firstFailingIndex(features: readonly FeatureData[], stop: number): number | undefined {
+        for (let i = 0; i < stop && i < features.length; i++) {
+            if (this._featureErrors.has(features[i].id) && features[i].suppressed !== true) return i;
+        }
+        return undefined;
+    }
+
+    private featureDisplay(feature: FeatureData): I18nKeys {
+        const display = featureHandler(feature.type)?.display;
+        return typeof display === "function" ? display(feature) : (display ?? ("common.name" as I18nKeys));
     }
 
     /**

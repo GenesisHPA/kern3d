@@ -1209,6 +1209,8 @@ export default {
         "toast.instance.sourceInUse":
             "This body is used by an instance — delete the instance first or make it independent",
         "toast.node.notTransformable": "This node is input geometry and cannot be moved — edit it directly",
+        "toast.body.moveBeforeFailedStep{0}":
+            "The step «{0}» does not build, so the chain stops there — the move is recorded before it so that it shows. Fix or suppress «{0}»",
         "toast.node.transformRefused":
             "The node refused this move — nothing visible in its feature chain can take it",
         "toast.delete{0}Objects": "Deleted {0} objects",

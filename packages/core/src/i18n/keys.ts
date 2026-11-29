@@ -1125,6 +1125,7 @@ export const I18N_KEYS = [
     "toast.annotation.groupUnsupported",
     "toast.instance.sourceInUse",
     "toast.node.notTransformable",
+    "toast.body.moveBeforeFailedStep{0}",
     "toast.node.transformRefused",
     "toast.delete{0}Objects",
     "toast.dimension.parallelEdges",
