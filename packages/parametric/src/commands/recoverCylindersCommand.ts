@@ -2,7 +2,6 @@
 // See LICENSE file in the project root for full license information.
 
 import {
-    AsyncController,
     command,
     EditableShapeNode,
     I18n,
@@ -13,7 +12,8 @@ import {
     Result,
     Transaction,
 } from "@chili3d/core";
-import { ParametricBodyNode } from "../parametricBodyNode";
+import type { ParametricBodyNode } from "../parametricBodyNode";
+import { importedOnlyRefusal, pickImportedOnly } from "./eligiblePick";
 import { mergePlanarFaces, recoverCylindersChecked } from "./meshToSolid";
 
 /** How long one body's recovery may run: a large STL part has many runs to try. */
@@ -21,13 +21,7 @@ const BUDGET_MS = 180_000;
 
 /** A body this works on: imported and not built on yet (later features name its faces). */
 function recoverable(node: INode): node is ParametricBodyNode | EditableShapeNode {
-    if (node instanceof EditableShapeNode) return node.shape.isOk;
-    return (
-        node instanceof ParametricBodyNode &&
-        node.shape.isOk &&
-        node.features.length === 1 &&
-        node.features[0].type === "imported"
-    );
+    return importedOnlyRefusal(node, "command.modify.recoverCylinders") === undefined;
 }
 
 /**
@@ -41,18 +35,10 @@ export class RecoverCylindersCommand implements ICommand {
     async execute(app: IApplication): Promise<void> {
         const document = app.activeView?.document;
         if (document === undefined) return;
-        let nodes = document.selection.getSelectedNodes().filter(recoverable);
-        if (nodes.length === 0) {
-            const picked = await document.picker.pickNode("prompt.select.models", new AsyncController(), {
-                multi: true,
-                nodeFilter: { allow: recoverable },
-            });
-            nodes = picked.filter(recoverable);
-        }
-        if (nodes.length === 0) {
-            PubSub.default.pub("showToast", "toast.recoverCylinders.none");
-            return;
-        }
+        const nodes = (await pickImportedOnly(document, "command.modify.recoverCylinders")).filter(
+            recoverable,
+        );
+        if (nodes.length === 0) return;
         PubSub.default.pub(
             "showPermanent",
             async () => {

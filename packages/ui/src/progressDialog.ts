@@ -34,7 +34,8 @@ export async function showProgress(task: (progress: IProgress) => Promise<void>,
 
     const bar = div({ className: style.fill });
     const percent = span({ className: style.percent, textContent: "0 %" });
-    const stage = span({ className: style.stage, textContent: "" });
+    // the window is up before the task's first stage — say it is working, not blank
+    const stage = span({ className: style.stage, textContent: I18n.translate("progress.preparing") });
     const elapsed = span({ className: style.elapsed, textContent: "0:00" });
     const cancel = button({
         className: style.cancel,

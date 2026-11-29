@@ -2,7 +2,7 @@
 // See LICENSE file in the project root for full license information.
 
 import {
-    AsyncController,
+    I18n,
     type IDocument,
     type INode,
     type Matrix4,
@@ -14,6 +14,7 @@ import { weldSoup } from "../scanTools/scanPrep";
 import type { TriMesh } from "../stlRebuild/mesh";
 import { sourceTriangles } from "../stlRebuild/sourceMesh";
 import { trianglesOf } from "../stlRebuild/verify";
+import { pickEligibleNodes } from "./eligiblePick";
 
 /**
  * What the scan tools read a part from: an imported mesh (a `MeshNode` — what a large STL, and
@@ -23,6 +24,11 @@ export function isMeshSource(node: INode): node is MeshNode | ShapeNode {
     if (node instanceof MeshNode)
         return node.mesh.meshType === "surface" && (node.mesh.position?.length ?? 0) >= 9;
     return node instanceof ShapeNode && node.shape.isOk;
+}
+
+/** Why a node is not something the scan tools read (see `isMeshSource`). */
+export function meshSourceRefusal(node: INode): string | undefined {
+    return isMeshSource(node) ? undefined : I18n.translate("toast.scan.notMesh{0}", node.name);
 }
 
 /**
@@ -74,11 +80,11 @@ export async function pickMeshSources(
     document: IDocument,
     multi = false,
 ): Promise<(MeshNode | ShapeNode)[] | undefined> {
-    const selected = document.selection.getSelectedNodes().filter(isMeshSource);
-    if (selected.length > 0) return multi ? selected : selected.slice(0, 1);
-    const picked = await document.picker.pickNode("prompt.select.scanMesh", new AsyncController(), {
+    const picked = await pickEligibleNodes(document, {
+        refusal: meshSourceRefusal,
+        none: () => I18n.translate("toast.scan.noMesh"),
+        prompt: "prompt.select.scanMesh",
         multi,
-        nodeFilter: { allow: isMeshSource },
     });
     const nodes = picked.filter(isMeshSource);
     return nodes.length === 0 ? undefined : nodes;

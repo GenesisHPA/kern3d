@@ -42,6 +42,24 @@ describe("progress window", () => {
         expect(dialog()).toBeNull();
     });
 
+    test("is up at once, saying it is preparing, before the task reports its first stage", async () => {
+        let release!: () => void;
+        const running = showProgress(
+            () =>
+                new Promise<void>((resolve) => {
+                    release = resolve;
+                }),
+            "command.modify.rebuildFromMesh",
+        );
+        // synchronously, before the task has even started
+        expect(dialog()).not.toBeNull();
+        expect(dialog()?.textContent).toContain(I18n.translate("progress.preparing"));
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        release();
+        await running;
+        expect(dialog()).toBeNull();
+    });
+
     test("«Отмена» stops the task quietly: a toast, no error", async () => {
         const toasts: unknown[] = [];
         const errors: unknown[] = [];

@@ -2,7 +2,6 @@
 // See LICENSE file in the project root for full license information.
 
 import {
-    AsyncController,
     Binding,
     Config,
     command,
@@ -32,7 +31,8 @@ import {
 import { estimateNoise } from "../scanTools/noise";
 import { weldSoup } from "../scanTools/scanPrep";
 import { sourceTriangles } from "../stlRebuild/sourceMesh";
-import { isMeshSource, worldTriangles } from "./scanCommon";
+import { pickEligibleNodes } from "./eligiblePick";
+import { isMeshSource, meshSourceRefusal, worldTriangles } from "./scanCommon";
 
 /** Below this the map reads green: the CAD rebuild's own reach, or three times the scan's noise. */
 const MIN_TOLERANCE = 0.05;
@@ -186,8 +186,11 @@ async function referenceFor(document: IDocument, body: INode): Promise<(MeshNode
             n !== body && isMeshSource(n) && (n instanceof MeshNode || sourceTriangles(n.id) !== undefined),
     );
     if (others.length === 1) return others[0];
-    const picked = await document.picker.pickNode("prompt.select.scanReference", new AsyncController(), {
-        nodeFilter: { allow: (n) => n !== body && isMeshSource(n) },
+    const picked = await pickEligibleNodes(document, {
+        refusal: meshSourceRefusal,
+        none: () => I18n.translate("toast.scan.deviation.noReference"),
+        prompt: "prompt.select.scanReference",
+        exclude: (n) => n === body,
     });
     const node = picked[0];
     return node !== undefined && isMeshSource(node) ? node : undefined;
@@ -269,13 +272,12 @@ export class ScanDeviationMapCommand implements ICommand {
         }
         const document = app.activeView?.document;
         if (document === undefined) return;
-        let body = document.selection.getSelectedNodes().find(isMeshSource);
-        if (body === undefined) {
-            const picked = await document.picker.pickNode("prompt.select.scanBody", new AsyncController(), {
-                nodeFilter: { allow: isMeshSource },
-            });
-            body = picked.find(isMeshSource);
-        }
+        const picked = await pickEligibleNodes(document, {
+            refusal: meshSourceRefusal,
+            none: () => I18n.translate("toast.scan.noMesh"),
+            prompt: "prompt.select.scanBody",
+        });
+        const body = picked.find(isMeshSource);
         if (body === undefined) return;
         const reference = await referenceFor(document, body);
         if (reference === undefined) {

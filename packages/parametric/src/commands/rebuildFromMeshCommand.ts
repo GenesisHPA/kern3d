@@ -2,9 +2,8 @@
 // See LICENSE file in the project root for full license information.
 
 import {
-    AsyncController,
     command,
-    EditableShapeNode,
+    type EditableShapeNode,
     I18n,
     type IApplication,
     type ICommand,
@@ -15,23 +14,18 @@ import {
     subProgress,
     Transaction,
 } from "@chili3d/core";
-import { ParametricBodyNode } from "../parametricBodyNode";
+import type { ParametricBodyNode } from "../parametricBodyNode";
 import { rebuildPart } from "../stlRebuild/rebuild";
 import { sourceTriangles } from "../stlRebuild/sourceMesh";
 import { trianglesOf } from "../stlRebuild/verify";
+import { importedOnlyRefusal, pickImportedOnly } from "./eligiblePick";
 
 /** A rebuild further off the part than this is not kept: it would mislead more than help. */
 export const KEEP_BELOW = 0.05;
 
 /** A body this works on: imported (an STL's or a STEP's solid) and not built on yet. */
 function rebuildable(node: INode): node is ParametricBodyNode | EditableShapeNode {
-    if (node instanceof EditableShapeNode) return node.shape.isOk;
-    return (
-        node instanceof ParametricBodyNode &&
-        node.shape.isOk &&
-        node.features.length === 1 &&
-        node.features[0].type === "imported"
-    );
+    return importedOnlyRefusal(node, "command.modify.rebuildFromMesh") === undefined;
 }
 
 /**
@@ -46,18 +40,10 @@ export class RebuildFromMeshCommand implements ICommand {
     async execute(app: IApplication): Promise<void> {
         const document = app.activeView?.document;
         if (document === undefined) return;
-        let nodes = document.selection.getSelectedNodes().filter(rebuildable);
-        if (nodes.length === 0) {
-            const picked = await document.picker.pickNode("prompt.select.models", new AsyncController(), {
-                multi: true,
-                nodeFilter: { allow: rebuildable },
-            });
-            nodes = picked.filter(rebuildable);
-        }
-        if (nodes.length === 0) {
-            PubSub.default.pub("showToast", "toast.recoverCylinders.none");
-            return;
-        }
+        const nodes = (await pickImportedOnly(document, "command.modify.rebuildFromMesh")).filter(
+            rebuildable,
+        );
+        if (nodes.length === 0) return;
         void runWithProgress(async (progress) => {
             const kept: number[] = [];
             const dropped: number[] = [];

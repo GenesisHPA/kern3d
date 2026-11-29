@@ -2,9 +2,9 @@
 // See LICENSE file in the project root for full license information.
 
 import {
-    AsyncController,
     command,
     EditableShapeNode,
+    I18n,
     type IApplication,
     type ICommand,
     type IDocument,
@@ -20,6 +20,7 @@ import type { ImportedFeatureData } from "../features/feature";
 import { ParametricBodyNode } from "../parametricBodyNode";
 import { moveSourceTriangles, rememberSourceTriangles } from "../stlRebuild/sourceMesh";
 import { trianglesOf } from "../stlRebuild/verify";
+import { pickEligibleNodes } from "./eligiblePick";
 import { meshToSolid, RECOVER_ON_IMPORT_FACES } from "./meshToSolid";
 
 /** The shapes a body can grow from: solids and the shells and faces an IGES file brings. */
@@ -105,11 +106,7 @@ export class MakeEditableCommand implements ICommand {
     async execute(app: IApplication): Promise<void> {
         const document = app.activeView?.document;
         if (document === undefined) return;
-        let nodes = document.selection.getSelectedNodes().filter(isImportedBody) as INode[];
-        if (nodes.length === 0) {
-            const picked = await pickImported(document);
-            nodes = picked;
-        }
+        const nodes = await pickImported(document);
         if (nodes.length === 0) return;
         let count = 0;
         Transaction.execute(document, "modify.makeEditable", () => {
@@ -123,10 +120,12 @@ export class MakeEditableCommand implements ICommand {
 }
 
 async function pickImported(document: IDocument): Promise<INode[]> {
-    const controller = new AsyncController();
-    const picked = await document.picker.pickNode("prompt.select.models", controller, {
+    const picked = await pickEligibleNodes(document, {
+        refusal: (node) =>
+            isImportedBody(node) ? undefined : I18n.translate("toast.makeEditable.notImported{0}", node.name),
+        none: () => I18n.translate("toast.makeEditable.none"),
+        prompt: "prompt.select.importedBodies",
         multi: true,
-        nodeFilter: { allow: isImportedBody },
     });
     return picked.filter(isImportedBody);
 }
