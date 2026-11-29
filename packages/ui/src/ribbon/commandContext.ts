@@ -87,13 +87,21 @@ function hookResize() {
     resizeHooked = true;
     window.addEventListener("resize", () => {
         for (const panel of document.querySelectorAll<HTMLElement>(`.${style.docked}`))
-            fitDockedHeight(panel);
+            keepDockedInside(panel);
     });
 }
 
-export function placeDockedPanel(panel: HTMLElement, left: number, top: number) {
+/**
+ * Sets a docked panel at (left, top) clamped into its viewport — wholly inside horizontally, so
+ * its buttons (OK, Cancel) can never sit past the screen edge — and returns where it went.
+ */
+function clampDocked(
+    panel: HTMLElement,
+    left: number,
+    top: number,
+): { left: number; top: number } | undefined {
     const host = panel.offsetParent as HTMLElement | null;
-    if (!host) return;
+    if (!host) return undefined;
     const maxLeft = Math.max(0, host.clientWidth - panel.offsetWidth);
     const maxTop = Math.max(0, host.clientHeight - 40);
     const x = Math.min(Math.max(0, left), maxLeft);
@@ -101,17 +109,34 @@ export function placeDockedPanel(panel: HTMLElement, left: number, top: number) 
     panel.style.left = `${x}px`;
     panel.style.top = `${y}px`;
     panel.style.right = "auto";
-    dockedPosition = { left: x, top: y };
+    return { left: x, top: y };
+}
+
+export function placeDockedPanel(panel: HTMLElement, left: number, top: number) {
+    const placed = clampDocked(panel, left, top);
+    if (placed === undefined) return;
+    dockedPosition = placed;
+    fitDockedHeight(panel);
+}
+
+/**
+ * Re-clamps a dragged panel after its width or the viewport changed: a panel restored before its
+ * fields were laid out was clamped against a narrower self, and a window made smaller (or a
+ * screen with a lower resolution) left a panel dragged to the right partly off the screen, its
+ * buttons out of reach. The remembered place is kept, so the panel goes back to it when there
+ * is room again. A panel never dragged sits at the CSS place (`right: 10px`), inside already.
+ */
+export function keepDockedInside(panel: HTMLElement) {
+    if (dockedPosition !== undefined) clampDocked(panel, dockedPosition.left, dockedPosition.top);
     fitDockedHeight(panel);
 }
 
 /** Opens a docked panel where the last one was dragged to (nothing when none was). */
 export function restoreDockedPanel(panel: HTMLElement) {
     hookResize();
-    if (dockedPosition) placeDockedPanel(panel, dockedPosition.left, dockedPosition.top);
-    else fitDockedHeight(panel);
-    // the parameters are laid out in the next frame (fonts, wrapped rows): fit again then
-    requestAnimationFrame?.(() => fitDockedHeight(panel));
+    keepDockedInside(panel);
+    // the parameters are laid out in the next frame (fonts, wrapped rows): place and fit again
+    requestAnimationFrame?.(() => keepDockedInside(panel));
 }
 
 /** A docked panel is moved over the viewport by its title row; the place is kept for the next one. */
