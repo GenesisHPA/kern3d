@@ -12,6 +12,12 @@ import {
     ShapeTypes,
 } from "@chili3d/core";
 import { type FeatureContext, type FeatureHandler, registerFeature, type ShellFeatureData } from "./feature";
+import {
+    isKernelAbortError,
+    kernelAbortedBefore,
+    rememberKernelAbort,
+    shapeFingerprint,
+} from "./kernelAbortMemo";
 import { captureProfileRef } from "./profileRef";
 import { shellTracked } from "./shellTracked";
 import { matchSourceFaceIndexes } from "./sourceFaceMatcher";
@@ -99,9 +105,33 @@ const shellHandler: FeatureHandler<ShellFeatureData> = {
         // Negative carves the wall out of the input, positive adds it outside (measured both
         // ways), so `outward` flips the sign and never the magnitude.
         const signed = feature.outward === true ? thickness.value : -thickness.value;
-        return buildShell(input, open.value, signed, feature, context);
+        // A shell the kernel aborted on is not tried again: every later edit of the chain
+        // re-evaluates this feature, and each try may damage the kernel further (see
+        // `kernelAbortMemo.ts`).
+        const key = shellAbortKey(input, open.value.indexes, signed, feature.joinType ?? "arc");
+        if (kernelAbortedBefore(key)) return Result.err(I18n.translate("error.feature.shellKernelAborted"));
+        const built = buildShell(input, open.value, signed, feature, context);
+        if (built.isOk || !isKernelAbortError(built.error)) return built;
+        rememberKernelAbort(key);
+        return Result.err(I18n.translate("error.feature.shellKernelAborted"));
     },
 };
+
+/**
+ * What a shell's kernel call is made of — the input, the opened faces, the signed wall and the
+ * join — as a key for the abort memo. Shared with the Shell command, whose preview makes the
+ * same call on the same input (the body's current shape), so an abort there is remembered
+ * before the feature is ever committed.
+ */
+export function shellAbortKey(
+    input: IShape,
+    openIndexes: readonly number[],
+    signedThickness: number,
+    joinType: string,
+): string {
+    const opened = [...openIndexes].sort((a, b) => a - b).join(",");
+    return `shell|${shapeFingerprint(input)}|${opened}|${signedThickness}|${joinType}`;
+}
 
 /** The faces to open on the input, plus their indexes in the input's own face enumeration. */
 interface OpenFaces {

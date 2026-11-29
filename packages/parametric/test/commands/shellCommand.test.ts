@@ -5,9 +5,11 @@ import {
     AsyncController,
     BoundingBox,
     CommandStore,
+    I18n,
     type IShape,
     Matrix4,
     PropertyUtils,
+    PubSub,
     Result,
     SELECTED_FACE_STATE,
     ShapeTypes,
@@ -18,6 +20,8 @@ import { createMockApplication, createMockVisualWithDocument, TestDocument } fro
 import { rs } from "@rstest/core";
 import { SelectShellFacesStep, ShellFeatureCommand } from "../../src/commands/shellCommand";
 import type { ShellFeatureData } from "../../src/features/feature";
+import { clearKernelAborts, rememberKernelAbort } from "../../src/features/kernelAbortMemo";
+import { shellAbortKey } from "../../src/features/shell";
 import { ParametricBodyNode } from "../../src/parametricBodyNode";
 
 function mockShapeFactory(methods: Record<string, (...args: any[]) => any>) {
@@ -284,6 +288,99 @@ describe("ShellFeatureCommand commit", () => {
             expect(body.features).toHaveLength(0);
         } finally {
             restoreFactory();
+        }
+    });
+});
+
+describe("ShellFeatureCommand on a body the kernel aborts on", () => {
+    afterEach(() => clearKernelAborts());
+
+    /** A body whose one face is picked and matched as face 0, with a kernel shell `shellFn`. */
+    function scenario(shellFn: (...args: any[]) => any) {
+        const tool = {
+            shapeType: ShapeTypes.solid,
+            isEqual: () => false,
+            dispose: rs.fn(),
+            transformedMul: () => tool,
+            findSubShapes: () => [],
+            boundingBox: () => new BoundingBox({ x: 0, y: 0, z: 0 }, { x: 1, y: 1, z: 1 }),
+            mesh: { faces: { range: [] }, edges: { range: [] } },
+        };
+        const restoreFactory = mockShapeFactory({
+            makeThickSolidByJoin: shellFn,
+            combine: () => Result.ok(tool),
+        });
+        const app = createMockApplication();
+        const doc = new TestDocument({ application: app });
+        (app as any).activeView = { document: doc };
+        doc.visual = createMockVisualWithDocument(doc, {
+            highlighter: { addState: rs.fn(), removeState: rs.fn() } as any,
+            context: { displayMesh: rs.fn(() => 1), removeMesh: rs.fn() } as any,
+        });
+        doc.selection = emptySelection();
+        const body = new ParametricBodyNode({ document: doc, features: [] });
+        doc.modelManager.addNode(body);
+        const cmd = new ShellFeatureCommand() as any;
+        cmd._application = app;
+        cmd.stepDatas = [{ shapes: [faceData(body)], nodes: [body], type: "shape" }];
+        cmd.matchOpenFaces = () => [0];
+        const toasts: unknown[][] = [];
+        const pub = rs.spyOn(PubSub.default, "pub").mockImplementation((...args: unknown[]) => {
+            toasts.push(args);
+        });
+        const restore = () => {
+            pub.mockRestore();
+            restoreFactory();
+        };
+        return { restore, body, cmd, toasts };
+    }
+
+    const abortToast = () => [
+        "showToast",
+        "error.default:{0}",
+        I18n.translate("error.command.shellKernelAborted"),
+    ];
+
+    test("the preview's abort is told once and the kernel is not asked again for the same shell", () => {
+        const shellFn = rs.fn(() => Result.err(I18n.translate("error.kernel.aborted")));
+        const { restore, cmd, toasts } = scenario(shellFn);
+        try {
+            cmd.thickness = 2;
+            cmd.updatePreview();
+            cmd.updatePreview();
+            expect(shellFn).toHaveBeenCalledTimes(1);
+            expect(toasts.filter((t) => t[0] === "showToast")).toEqual([abortToast()]);
+        } finally {
+            restore();
+        }
+    });
+
+    test("a shell the kernel aborted on is not committed: the chain stays as it was", () => {
+        const { restore, body, cmd, toasts } = scenario(rs.fn());
+        try {
+            cmd.thickness = 2;
+            rememberKernelAbort(shellAbortKey(body.shape.value, [0], -2, "arc"));
+            cmd.executeMainTask();
+            expect(body.features).toHaveLength(0);
+            expect(toasts).toContainEqual(abortToast());
+        } finally {
+            restore();
+        }
+    });
+
+    test("a plain kernel refusal is no abort: nothing remembered, the commit goes ahead as before", () => {
+        const shellFn = rs.fn(() => Result.err("BRepOffset_MakeOffset: not done"));
+        const { restore, body, cmd, toasts } = scenario(shellFn);
+        try {
+            cmd.thickness = 2;
+            cmd.updatePreview();
+            cmd.updatePreview();
+            expect(shellFn).toHaveBeenCalledTimes(2);
+            expect(toasts.filter((t) => t[0] === "showToast")).toEqual([]);
+            cmd.executeMainTask();
+            expect(body.features).toHaveLength(1);
+        } finally {
+            restore();
         }
     });
 });

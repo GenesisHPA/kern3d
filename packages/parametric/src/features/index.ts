@@ -18,6 +18,7 @@ export * from "./historyCompletion";
 export * from "./hole";
 export * from "./holeStandards";
 export * from "./imported";
+export * from "./kernelAbortMemo";
 export * from "./loft";
 export * from "./mirror";
 export * from "./neutralPlane";

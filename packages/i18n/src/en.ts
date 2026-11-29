@@ -2448,6 +2448,8 @@ export default {
         "error.command.ribDoesNotReachBody": "The rib does not reach a body",
         "error.command.invalidTolerance": "Invalid tolerance",
         "error.command.invalidThickness": "Invalid thickness",
+        "error.command.shellKernelAborted":
+            "A shell with these faces and thickness cannot be built: the geometry kernel aborted (it happens on a body made of STL triangles or with very thin walls). No shell was added — the body is unchanged, and holes and other features build on it as before. If odd errors follow, save your work and restart the app.",
         "error.command.selectAtLeastOneFaceOpen": "Select at least one face to open",
         "error.command.selectSplitPlane": "Select a split plane",
         "error.command.sweepHasNoProfile": "Sweep has no profile",
@@ -2643,6 +2645,8 @@ export default {
         "error.feature.shellRequiresPrecedingFeature": "Shell requires a preceding feature",
         "error.feature.shellRequiresPositiveThickness": "Shell requires a positive thickness",
         "error.feature.shellRequiresAtLeastOneOpen": "Shell requires at least one open face",
+        "error.feature.shellKernelAborted":
+            "This body cannot be shelled: the geometry kernel aborted (it happens on a body made of STL triangles or with very thin walls). While the failed Shell stays in the tree, the features after it — a hole, say — are not built: delete the Shell from the body's feature tree. If odd errors follow, save your work and restart the app.",
         "error.feature.extrudeSourceFaceRequiresPrecedingFeature":
             "Extrude source face requires a preceding feature",
         "error.feature.extrudeSourceBodyNotFound": "Extrude source body not found",

@@ -24,7 +24,9 @@ import {
 } from "@chili3d/core";
 import type { ShellFeatureData } from "../features/feature";
 import { reportSilentIdLoss } from "../features/idDiagnostics";
+import { isKernelAbortError, kernelAbortedBefore, rememberKernelAbort } from "../features/kernelAbortMemo";
 import { captureProfileRef } from "../features/profileRef";
+import { shellAbortKey } from "../features/shell";
 import { matchSourceFaceIndexes } from "../features/sourceFaceMatcher";
 import { ParametricBodyNode } from "../parametricBodyNode";
 import { SelectBodyFacesStep } from "./selectBodyFacesStep";
@@ -151,6 +153,10 @@ export class ShellFeatureCommand extends MultistepCommand {
 
         const indexes = this.matchOpenFaces(node, picked);
         if (indexes === undefined || indexes.length === 0) return undefined;
+        // A shell the kernel aborted on is not tried again (each try may damage the kernel
+        // further) — and the abort is remembered under the key the feature itself checks.
+        const key = shellAbortKey(node.shape.value, indexes, thickness, this.join);
+        if (kernelAbortedBefore(key)) return undefined;
         const faces = node.shape.value.findSubShapes(ShapeTypes.face) as IFace[];
         const result = shapeFactory.makeThickSolidByJoin(
             node.shape.value,
@@ -158,7 +164,17 @@ export class ShellFeatureCommand extends MultistepCommand {
             thickness,
             this.join,
         );
-        if (!result.isOk) return undefined;
+        if (!result.isOk) {
+            if (isKernelAbortError(result.error)) {
+                rememberKernelAbort(key);
+                PubSub.default.pub(
+                    "showToast",
+                    "error.default:{0}",
+                    I18n.translate("error.command.shellKernelAborted"),
+                );
+            }
+            return undefined;
+        }
 
         // The kernel runs in the body's local space; the preview is drawn in world coordinates.
         const world = result.value.transformedMul(picked[0].transform);
@@ -237,6 +253,17 @@ export class ShellFeatureCommand extends MultistepCommand {
             return;
         }
 
+        if (this.previewAborted(body, picked)) {
+            // Committing it would put a shell in the chain that fails every rebuild — and a
+            // failed feature stops the chain, so nothing added after it (a hole…) would build.
+            PubSub.default.pub(
+                "showToast",
+                "error.default:{0}",
+                I18n.translate("error.command.shellKernelAborted"),
+            );
+            return;
+        }
+
         const faces = picked.map((data) => {
             const faceId = body.faceIdAt(data.indexes[0]);
             if (faceId === undefined) {
@@ -248,6 +275,15 @@ export class ShellFeatureCommand extends MultistepCommand {
             body.setFeaturesEmitShapeChanged([...body.features, this.feature(faces)]);
             this.document.visual.update();
         });
+    }
+
+    /** Whether the kernel already aborted on this very shell (the preview made the same call). */
+    private previewAborted(body: ParametricBodyNode, picked: readonly VisualShapeData[]): boolean {
+        const signed = this.signedThickness;
+        if (signed === undefined || !body.shape.isOk) return false;
+        const indexes = this.matchOpenFaces(body, picked);
+        if (indexes === undefined) return false;
+        return kernelAbortedBefore(shellAbortKey(body.shape.value, indexes, signed, this.join));
     }
 
     private feature(faces: ShellFeatureData["faces"]): ShellFeatureData {

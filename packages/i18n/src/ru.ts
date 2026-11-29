@@ -2466,6 +2466,8 @@ export default {
         "error.command.ribDoesNotReachBody": "Ребро жёсткости не достаёт до тела",
         "error.command.invalidTolerance": "Неверный допуск",
         "error.command.invalidThickness": "Неверная толщина",
+        "error.command.shellKernelAborted":
+            "Оболочку с этими гранями и толщиной построить нельзя: ядро геометрии аварийно остановилось (так бывает на теле из треугольников STL или с очень тонкими стенками). Оболочка не добавлена — тело не изменилось, отверстия и другие элементы на нём строятся как прежде. Если после этого начнутся странные ошибки — сохраните работу и перезапустите программу.",
         "error.command.selectAtLeastOneFaceOpen": "Выберите хотя бы одну грань, которую нужно открыть",
         "error.command.selectSplitPlane": "Выберите плоскость разделения",
         "error.command.sweepHasNoProfile": "У сдвига нет профиля",
@@ -2671,6 +2673,8 @@ export default {
         "error.feature.shellRequiresPrecedingFeature": "Для оболочки нужна предыдущая операция",
         "error.feature.shellRequiresPositiveThickness": "Толщина оболочки должна быть больше нуля",
         "error.feature.shellRequiresAtLeastOneOpen": "Для оболочки выберите хотя бы одну открытую грань",
+        "error.feature.shellKernelAborted":
+            "Оболочку на этом теле построить нельзя: ядро геометрии аварийно остановилось (так бывает на теле из треугольников STL или с очень тонкими стенками). Пока «Оболочка» стоит в дереве с ошибкой, следующие за ней элементы — например, отверстие — не строятся: удалите «Оболочку» из дерева элементов тела. Если после этого начнутся странные ошибки — сохраните работу и перезапустите программу.",
         "error.feature.extrudeSourceFaceRequiresPrecedingFeature":
             "Для выдавливания грани нужна предыдущая операция",
         "error.feature.extrudeSourceBodyNotFound": "Исходное тело выдавливания не найдено",
