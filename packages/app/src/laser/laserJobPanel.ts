@@ -1106,22 +1106,18 @@ export class LaserJobPanel {
                 "laser.fillCross",
                 checkbox(op.fillCross === true, (v) => edit((x) => (x.fillCross = v ? true : undefined))),
             ),
-            el(
-                "div",
-                { className: style.pair },
-                row(
-                    "laser.fillAngleStep",
-                    numberField(op.fillAngleStep ?? 0, (v) =>
-                        edit((x) => (x.fillAngleStep = v === 0 ? undefined : v)),
-                    ),
+            row(
+                "laser.fillAngleStep",
+                numberField(op.fillAngleStep ?? 0, (v) =>
+                    edit((x) => (x.fillAngleStep = v === 0 ? undefined : v)),
                 ),
-                row(
-                    "laser.fillEdgeOffset",
-                    numberField(
-                        op.fillEdgeOffset ?? 0,
-                        (v) => edit((x) => (x.fillEdgeOffset = v > 0 ? v : undefined)),
-                        { min: 0, step: 0.05 },
-                    ),
+            ),
+            row(
+                "laser.fillEdgeOffset",
+                numberField(
+                    op.fillEdgeOffset ?? 0,
+                    (v) => edit((x) => (x.fillEdgeOffset = v > 0 ? v : undefined)),
+                    { min: 0, step: 0.05 },
                 ),
             ),
             row(
