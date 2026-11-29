@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+    type IEdge,
     type IFace,
     Matrix4,
     Plane,
@@ -16,6 +17,7 @@ import {
 } from "@chili3d/core";
 import { createMockApplication, createMockVisualWithDocument, TestDocument } from "@chili3d/core/test-utils";
 import { initWasm, ShapeFactory } from "@chili3d/wasm";
+import { axisOfShape, moveCopyMatrix } from "../../src/commands/moveCopyMath";
 import { applyPlacement, isPlaceableNode } from "../../src/commands/placementPreview";
 import { captureProfileRef } from "../../src/features/profileRef";
 import { ParametricBodyNode } from "../../src/parametricBodyNode";
@@ -175,5 +177,40 @@ describe("Move/Copy moves sketches", () => {
         expect(sketches[0].plane.origin.x).toBeCloseTo(0, 9);
         expect(sketches[1].plane.origin.x).toBeCloseTo(50, 9);
         expect(sketches[1].id).not.toBe(sketches[0].id);
+    });
+
+    test("a sketch turned 90° about a picked body edge swings round that edge", () => {
+        const doc = newDoc();
+        const { body } = sketchAndBlock(doc);
+        const side = new SketchNode({
+            document: doc,
+            plane: new Plane({ origin: new XYZ({ x: 0, y: 0, z: 5 }), normal: XYZ.unitZ, xvec: XYZ.unitX }),
+            data: rect(0, 0, 20, 4),
+        });
+        doc.modelManager.addNode(side);
+        // the block's top edge along X at y = 0, z = 5
+        const edges = body.shape.unchecked()!.findSubShapes(ShapeTypes.edge) as IEdge[];
+        const edge = edges.find((e) => {
+            const a = axisOfShape(e, Matrix4.identity());
+            return (
+                a !== undefined &&
+                Math.abs(Math.abs(a.direction.x) - 1) < 1e-9 &&
+                Math.abs(a.point.y) < 1e-6 &&
+                Math.abs(a.point.z - 5) < 1e-6
+            );
+        })!;
+        expect(edge).toBeDefined();
+        const axis = axisOfShape(edge, Matrix4.identity())!;
+        expect(Math.abs(axis.direction.x)).toBeCloseTo(1, 9);
+        const zero = { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0 };
+        // +90° about +X carries +Y to +Z; about −X the other way round — either stands it up at y = 0
+        place(doc, [side as unknown as VisualNode], moveCopyMatrix(zero, XYZ.zero, { axis, angle: 90 }));
+        expect(Math.abs(side.plane.normal.y)).toBeCloseTo(1, 9);
+        expect(side.plane.origin.y).toBeCloseTo(0, 9);
+        expect(side.plane.origin.z).toBeCloseTo(5, 9);
+        const box = side.shape.unchecked()!.boundingBox();
+        // the 4 mm side now stands up from the edge
+        expect(box.max.z - box.min.z).toBeGreaterThan(3.9);
+        expect(box.max.y - box.min.y).toBeLessThan(0.2);
     });
 });
