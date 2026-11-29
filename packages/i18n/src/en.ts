@@ -330,6 +330,8 @@ export default {
         "toast.import.stlSplit{0}": "The STL holds {0} separate parts: each is a body of its own",
         "toast.import.stlTooLarge{0}":
             "Large STL ({0} triangles): imported as a mesh — a solid this size cannot be built or shown (view, measure, export only)",
+        "error.kernel.aborted":
+            "The geometry kernel could not perform the operation: the geometry is too complex for it — e.g. a body made of STL triangles. Try other values or «Rebuild as features» first. If odd errors follow, save your work and restart the app.",
         "error.kernel.crashed":
             "The geometry kernel crashed and its memory may be damaged. Save your work and restart the app.",
         "error.offsetFace.zero": "Offset Face: the distance is 0, so nothing moves",

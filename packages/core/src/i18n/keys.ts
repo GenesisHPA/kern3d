@@ -304,6 +304,7 @@ export const I18N_KEYS = [
     "toast.import.stlKernelCrash",
     "toast.import.stlSplit{0}",
     "toast.import.stlTooLarge{0}",
+    "error.kernel.aborted",
     "error.kernel.crashed",
     "error.offsetFace.zero",
     "error.offsetFace.noInput",

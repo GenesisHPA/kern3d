@@ -3,6 +3,7 @@
 
 import {
     type Continuity,
+    errorText,
     GeometryUtils,
     I18n,
     type ICompound,
@@ -15,8 +16,10 @@ import {
     type ISolid,
     type IVertex,
     type IWire,
+    isKernelCrash,
     type JoinType,
     type Line,
+    Logger,
     MathUtils,
     type OffsetFaceProblem,
     type OffsetMode,
@@ -61,6 +64,19 @@ function ensureOccShape(shapes: IShape | IShape[]): TopoDS_Shape[] {
     throw new Error("The OCC kernel only supports OCC geometries.");
 }
 
+/**
+ * A kernel call that threw: a trap or an Emscripten abort becomes a message the user can act
+ * on (the raw "RuntimeError: Aborted(undefined)…" told them nothing and was English); anything
+ * else keeps the operation's own label. The raw text still goes to the log.
+ */
+export function kernelCallError(errorString: string, err: unknown): string {
+    if (!isKernelCrash(err)) return `${errorString}: ${err}`;
+    Logger.warn(`${errorString}: ${err}`);
+    return /Aborted\(/.test(errorText(err))
+        ? I18n.translate("error.kernel.aborted")
+        : I18n.translate("error.kernel.crashed");
+}
+
 function convertShapeResult<P extends unknown[] = unknown[]>(
     factory: (...params: P) => ShapeResult,
     params: P,
@@ -70,7 +86,7 @@ function convertShapeResult<P extends unknown[] = unknown[]>(
     try {
         result = factory(...params);
     } catch (err) {
-        return Result.err(`${errorString}: ${err}`);
+        return Result.err(kernelCallError(errorString, err));
     }
 
     let res: Result<IShape, string>;
@@ -124,7 +140,7 @@ function convertTrackedShapeResult<P extends unknown[] = unknown[]>(
     try {
         result = factory(...params);
     } catch (err) {
-        return Result.err(`${errorString}: ${err}`);
+        return Result.err(kernelCallError(errorString, err));
     }
 
     let res: Result<TrackedShape, string>;
