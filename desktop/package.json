@@ -1,7 +1,7 @@
 {
     "name": "kern3d-desktop",
     "productName": "Kern3D",
-    "version": "0.9.16",
+    "version": "0.9.17",
     "description": "Kern3D — параметрическая 3D САПР",
     "author": "Genesis Tactical",
     "license": "AGPL-3.0-only",
@@ -13,7 +13,8 @@
         "start": "npm run prepare-app && electron .",
         "dist": "npm run prepare-app && electron-builder --win --publish never",
         "release": "npm run prepare-app && electron-builder --win --publish always",
-        "dist:linux": "npm run prepare-app && electron-builder --linux --publish never"
+        "dist:linux": "npm run prepare-app && electron-builder --linux --publish never",
+        "dist:mac": "npm run prepare-app && electron-builder --mac --publish never"
     },
     "dependencies": {
         "electron-updater": "6.8.11"
@@ -50,12 +51,19 @@
                     "arch": [
                         "x64"
                     ]
+                },
+                {
+                    "target": "zip",
+                    "arch": [
+                        "x64"
+                    ]
                 }
             ],
             "icon": "build/icon.ico",
-            "artifactName": "Kern3D-Setup.${ext}"
+            "artifactName": "Kern3D-${os}-${arch}.${ext}"
         },
         "nsis": {
+            "artifactName": "Kern3D-Setup.${ext}",
             "oneClick": false,
             "perMachine": false,
             "allowToChangeInstallationDirectory": true,
@@ -87,13 +95,64 @@
                     "arch": [
                         "x64"
                     ]
+                },
+                {
+                    "target": "tar.gz",
+                    "arch": [
+                        "x64"
+                    ]
                 }
             ],
+            "executableName": "kern3d",
             "icon": "build/icons",
-            "category": "Graphics",
-            "artifactName": "Kern3D-x86_64.${ext}",
+            "category": "Graphics;Engineering",
+            "artifactName": "Kern3D-linux-${arch}.${ext}",
             "synopsis": "Параметрическая 3D САПР",
             "maintainer": "Genesis Tactical"
+        },
+        "appImage": {
+            "artifactName": "Kern3D-x86_64.${ext}"
+        },
+        "deb": {
+            "artifactName": "Kern3D-amd64.${ext}",
+            "packageCategory": "graphics",
+            "fpm": [
+                "build/linux/60-kern3d.rules=/usr/lib/udev/rules.d/60-kern3d.rules"
+            ]
+        },
+        "rpm": {
+            "artifactName": "Kern3D-x86_64.${ext}",
+            "packageCategory": "Applications/Engineering",
+            "fpm": [
+                "build/linux/60-kern3d.rules=/usr/lib/udev/rules.d/60-kern3d.rules"
+            ]
+        },
+        "mac": {
+            "target": [
+                {
+                    "target": "dmg",
+                    "arch": [
+                        "arm64",
+                        "x64"
+                    ]
+                },
+                {
+                    "target": "zip",
+                    "arch": [
+                        "arm64",
+                        "x64"
+                    ]
+                }
+            ],
+            "icon": "build/icons/512x512.png",
+            "category": "public.app-category.graphics-design",
+            "artifactName": "Kern3D-mac-${arch}.${ext}",
+            "identity": "-",
+            "hardenedRuntime": false,
+            "notarize": false
+        },
+        "dmg": {
+            "artifactName": "Kern3D-mac-${arch}.${ext}"
         }
     }
 }

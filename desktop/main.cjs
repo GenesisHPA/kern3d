@@ -13,11 +13,37 @@ const SCHEME = "kern3d";
 const ORIGIN = `${SCHEME}://app`;
 const APP_DIR = path.join(__dirname, "app");
 const UPDATE_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
+const RELEASES_URL = "https://github.com/GenesisHPA/kern3d/releases/latest";
+// every release carries the Windows feed, so its version line says what the latest release is
+const LATEST_FEED_URL = `${RELEASES_URL}/download/latest.yml`;
+
+/**
+ * How this copy was installed: "nsis" (Windows installer), "appimage", "deb"/"rpm" (the
+ * package-type file electron-builder leaves in their resources), "archive" (a Windows zip or a
+ * Linux tar.gz) or "mac". Only the NSIS installer and the AppImage install updates themselves.
+ */
+function packageKind() {
+    const fs = require("node:fs");
+    if (process.platform === "darwin") return "mac";
+    if (process.platform === "win32") {
+        const uninstaller = path.join(path.dirname(process.execPath), `Uninstall ${app.getName()}.exe`);
+        return fs.existsSync(uninstaller) ? "nsis" : "archive";
+    }
+    if (process.env.APPIMAGE) return "appimage";
+    try {
+        const type = fs.readFileSync(path.join(process.resourcesPath, "package-type"), "utf8").trim();
+        if (type === "deb" || type === "rpm") return type;
+    } catch {}
+    return "archive";
+}
 
 // An AppImage cannot ship the setuid sandbox helper, and Ubuntu 24.04+ blocks the unprivileged
 // user-namespace sandbox for unconfined apps — without this the AppImage does not start there.
-// The window only ever shows the bundled app (outside links open in the browser).
-if (process.platform === "linux" && process.env.APPIMAGE) app.commandLine.appendSwitch("no-sandbox");
+// A tar.gz unpacked by hand has the same problem (no setuid helper, no AppArmor profile); the
+// deb/rpm install both. The window only ever shows the bundled app (outside links open in the browser).
+if (process.platform === "linux" && app.isPackaged && ["appimage", "archive"].includes(packageKind())) {
+    app.commandLine.appendSwitch("no-sandbox");
+}
 
 protocol.registerSchemesAsPrivileged([
     {
@@ -84,7 +110,11 @@ function enableWebSerial(win) {
                 type: "warning",
                 title: "Kern3D",
                 message: "Последовательные порты не найдены.",
-                detail: "Подключите гравёр по USB и проверьте, что установлен драйвер (CH340, CP210x, FTDI).",
+                detail:
+                    process.platform === "linux"
+                        ? "Подключите гравёр по USB и проверьте, что ваш пользователь в группе dialout " +
+                          "(sudo usermod -aG dialout $USER, затем выйдите из системы и войдите снова)."
+                        : "Подключите гравёр по USB и проверьте, что установлен драйвер (CH340, CP210x, FTDI).",
             });
             callback("");
             return;
@@ -115,7 +145,7 @@ function enableWebSerial(win) {
                 type: "warning",
                 title: "Kern3D",
                 message: "Плата JCZ (EzCAD) не найдена.",
-                detail: "Подключите станок по USB. Если установлен драйвер EzCAD (Lmcv4u), замените его на WinUSB программой Zadig (устройство USB\\VID_9588&PID_9899).",
+                detail: usbBoardHint(),
             });
             callback();
             return;
@@ -131,6 +161,18 @@ function enableWebSerial(win) {
         if (details.deviceType === "serial" || details.deviceType === "usb") return allowed(details.origin);
         return false;
     });
+}
+
+/** What to check when the JCZ board is not offered, per system. */
+function usbBoardHint() {
+    if (process.platform === "linux") {
+        return (
+            "Подключите станок по USB. Пакеты deb и rpm ставят правило udev для платы (USB 9588:9899); " +
+            "для AppImage и tar.gz его нужно добавить самому — см. раздел «Программа Kern3D для компьютера» в справке."
+        );
+    }
+    if (process.platform === "darwin") return "Подключите станок по USB и переподключите кабель.";
+    return "Подключите станок по USB. Если установлен драйвер EzCAD (Lmcv4u), замените его на WinUSB программой Zadig (устройство USB\\VID_9588&PID_9899).";
 }
 
 /** desktop/scripts/usb-driver.ps1, next to the app when packaged. */
@@ -305,18 +347,83 @@ function createWindow() {
     return win;
 }
 
-function setupUpdates(win) {
-    if (!app.isPackaged) return;
-    const { autoUpdater } = require("electron-updater");
+/** Appends a line to updater.log in the profile folder. */
+function updaterLog() {
     const fs = require("node:fs");
-    autoUpdater.autoDownload = true;
-    autoUpdater.autoInstallOnAppQuit = true;
-    const updaterLog = path.join(app.getPath("userData"), "updater.log");
-    const log = (line) => {
+    const file = path.join(app.getPath("userData"), "updater.log");
+    return (line) => {
         try {
-            fs.appendFileSync(updaterLog, `${new Date().toISOString()} ${line}\n`);
+            fs.appendFileSync(file, `${new Date().toISOString()} ${line}\n`);
         } catch {}
     };
+}
+
+/** True when version a (x.y.z) is newer than b. */
+function isNewerVersion(a, b) {
+    const parts = (v) =>
+        String(v)
+            .split(/[-+]/)[0]
+            .split(".")
+            .map((n) => Number.parseInt(n, 10) || 0);
+    const [x, y] = [parts(a), parts(b)];
+    for (let i = 0; i < Math.max(x.length, y.length); i++) {
+        if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+    }
+    return false;
+}
+
+/**
+ * Builds that cannot replace themselves (deb/rpm, zip, tar.gz, the unsigned macOS app) only
+ * say that a new version is out and open the download page; asked once per version per run.
+ */
+function setupUpdateNotice(win, kind) {
+    const log = updaterLog();
+    let announced;
+    const check = async () => {
+        try {
+            const response = await net.fetch(LATEST_FEED_URL, { cache: "no-store" });
+            if (!response.ok) return log(`notice (${kind}): feed answered ${response.status}`);
+            const latest = /^version:\s*['"]?([^'"\s]+)/m.exec(await response.text())?.[1];
+            if (!latest || latest === announced || !isNewerVersion(latest, app.getVersion())) return;
+            announced = latest;
+            log(`notice (${kind}): ${latest} available`);
+            if (win.isDestroyed()) return;
+            const { response: choice } = await dialog.showMessageBox(win, {
+                type: "info",
+                buttons: ["Скачать", "Позже"],
+                defaultId: 0,
+                cancelId: 1,
+                title: "Обновление Kern3D",
+                message: `Вышла новая версия Kern3D ${latest}.`,
+                detail:
+                    "Эта сборка не обновляется сама. Скачайте новую версию на странице релизов и " +
+                    "установите её вместо текущей — проекты в программе сохранятся.",
+            });
+            if (choice === 0) shell.openExternal(RELEASES_URL);
+        } catch (error) {
+            log(`notice (${kind}): ${error?.message ?? error}`);
+        }
+    };
+    check();
+    setInterval(check, UPDATE_CHECK_INTERVAL_MS);
+}
+
+function setupUpdates(win) {
+    if (!app.isPackaged) return;
+    const kind = packageKind();
+    if (kind !== "nsis" && kind !== "appimage") {
+        setupUpdateNotice(win, kind);
+        return;
+    }
+    const { autoUpdater } = require("electron-updater");
+    // the Windows arm64 installer has its own feed (latest-arm64.yml); x64 keeps latest.yml
+    if (process.platform === "win32" && process.arch === "arm64") {
+        autoUpdater.channel = "latest-arm64";
+        autoUpdater.allowDowngrade = false;
+    }
+    autoUpdater.autoDownload = true;
+    autoUpdater.autoInstallOnAppQuit = true;
+    const log = updaterLog();
     const setProgress = (value) => {
         if (!win.isDestroyed()) win.setProgressBar(value);
     };
@@ -358,7 +465,12 @@ if (!app.requestSingleInstanceLock()) {
         mainWindow.focus();
     });
     app.whenReady().then(() => {
-        Menu.setApplicationMenu(null);
+        // macOS keeps its menu bar: without the Edit menu Cmd+C / Cmd+V do not reach text fields
+        Menu.setApplicationMenu(
+            process.platform === "darwin"
+                ? Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }, { role: "windowMenu" }])
+                : null,
+        );
         serveBundledApp();
         enableUsbDriverSwitch();
         enableSystemFonts();

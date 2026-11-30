@@ -55,6 +55,27 @@ Kern3D — бесплатная САПР для моделирования де�
 - **Совместимость с EzCAD:** импорт настроек платы и сохранение задания в .ezd
 - Программа для компьютера сама переключает драйвер платы JCZ между EzCAD и Kern3D (без Zadig)
 
+## Программа для компьютера
+
+Тот же Kern3D в собственном окне, работает без интернета. Файлы — на странице
+[последнего релиза](https://github.com/GenesisHPA/kern3d/releases/latest):
+
+| Система | Файл | Обновляется сама |
+|---|---|---|
+| Windows x64 | [`Kern3D-Setup.exe`](https://github.com/GenesisHPA/kern3d/releases/latest/download/Kern3D-Setup.exe) — установщик; `Kern3D-win-x64.zip` — без установки | установщик — да |
+| Windows ARM64 | `Kern3D-Setup-arm64.exe`; `Kern3D-win-arm64.zip` | установщик — да |
+| Linux x64 | [`Kern3D-x86_64.AppImage`](https://github.com/GenesisHPA/kern3d/releases/latest/download/Kern3D-x86_64.AppImage); `Kern3D-amd64.deb`; `Kern3D-x86_64.rpm`; `Kern3D-linux-x64.tar.gz` | AppImage — да |
+| Linux ARM64 | `Kern3D-aarch64.AppImage`; `Kern3D-arm64.deb`; `Kern3D-aarch64.rpm`; `Kern3D-linux-arm64.tar.gz` | AppImage — да |
+| macOS Apple Silicon (M1 и новее) | `Kern3D-mac-arm64.dmg`; `Kern3D-mac-arm64.zip` | нет |
+| macOS Intel | `Kern3D-mac-x64.dmg`; `Kern3D-mac-x64.zip` | нет |
+
+Сборки, которые не обновляются сами, сообщают о новой версии и открывают страницу загрузки.
+Программа для macOS не подписана сертификатом Apple: при первом запуске откройте её через
+правый клик → «Открыть» (на macOS 15 и новее: «Системные настройки» → «Конфиденциальность
+и безопасность» → «Всё равно открыть») или выполните `xattr -cr /Applications/Kern3D.app`.
+Подробно об установке, станках по USB в Linux и обновлениях —
+[справка, раздел «Программа Kern3D для компьютера»](docs/guide/15-phone-and-desktop.md#10-программа-kern3d-для-компьютера).
+
 ## Журнал изменений
 
 Изменения по версиям: [CHANGELOG.md](CHANGELOG.md). Он же показывается в программе (колонка «Что нового» на главной странице) и в описании релизов.

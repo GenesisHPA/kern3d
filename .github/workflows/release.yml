@@ -1,32 +1,36 @@
 name: Release desktop apps
 
-# Push a tag like v0.8.1 (equal to package.json "version"): Windows and Linux are built,
-# then one GitHub release is published with the installers and the update feeds
-# (latest.yml / latest-linux.yml) the installed apps check.
+# Push a tag like v0.8.1 (equal to package.json "version"): Windows, Linux and macOS are built,
+# then one GitHub release is published with every package and the update feeds the installed
+# apps read (latest.yml / latest-arm64.yml for the Windows installers, latest-linux.yml /
+# latest-linux-arm64.yml for the AppImages, latest-mac.yml).
+#
+# A push to a branch named ci/packages* (or a manual run without a tag) builds and checks
+# everything the same way but publishes nothing: the files are left as run artifacts.
 
 on:
     push:
         tags: ["v*"]
+        branches: ["ci/packages*"]
     workflow_dispatch:
         inputs:
             tag:
-                description: "Existing tag to (re)build, e.g. v0.8.1"
-                required: true
+                description: "Existing tag to (re)build and publish, e.g. v0.8.1; empty = build only"
+                required: false
 
 permissions:
     contents: write
 
+env:
+    RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || '' }}
+    CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
 jobs:
-    build:
-        strategy:
-            fail-fast: true
-            matrix:
-                include:
-                    - os: windows-latest
-                      target: --win
-                    - os: ubuntu-latest
-                      target: --linux
-        runs-on: ${{ matrix.os }}
+    windows:
+        runs-on: windows-latest
+        defaults:
+            run:
+                shell: bash
         steps:
             - uses: actions/checkout@v4
               with:
@@ -38,36 +42,274 @@ jobs:
                   cache: npm
 
             - name: Check that the tag matches package.json
-              shell: bash
+              if: env.RELEASE_TAG != ''
               run: |
-                  TAG="${{ inputs.tag || github.ref_name }}"
                   VERSION="v$(node -p "require('./package.json').version")"
-                  [ "$TAG" = "$VERSION" ] || { echo "tag $TAG != package.json $VERSION"; exit 1; }
+                  [ "$RELEASE_TAG" = "$VERSION" ] || { echo "tag $RELEASE_TAG != package.json $VERSION"; exit 1; }
 
             - name: Build web app
               run: |
                   npm ci
                   npm run build
 
-            - name: Build installer
+            - name: Build installers and zips (x64, arm64)
               working-directory: desktop
               run: |
                   npm ci
                   npm run prepare-app
-                  npx electron-builder ${{ matrix.target }} --publish never
+                  npx electron-builder --win nsis zip --x64 --publish never
+                  # arm64 apart: its own installer name, and its feed becomes latest-arm64.yml
+                  # so that latest.yml stays the x64 one existing installs read
+                  npx electron-builder --win nsis zip --arm64 --publish never \
+                      -c.directories.output=release-arm64 '-c.nsis.artifactName=Kern3D-Setup-arm64.${ext}'
+                  mv release-arm64/Kern3D-Setup-arm64.exe release-arm64/Kern3D-Setup-arm64.exe.blockmap \
+                      release-arm64/Kern3D-win-arm64.zip release/
+                  mv release-arm64/latest.yml release/latest-arm64.yml
+
+            - name: Check the files and the update feeds
+              working-directory: desktop/release
+              run: |
+                  ls -la
+                  for f in Kern3D-Setup.exe Kern3D-Setup.exe.blockmap Kern3D-Setup-arm64.exe Kern3D-win-x64.zip Kern3D-win-arm64.zip latest.yml latest-arm64.yml; do
+                      [ -f "$f" ] || { echo "::error::missing $f"; exit 1; }
+                  done
+                  cat latest.yml latest-arm64.yml
+                  grep -q "^path: Kern3D-Setup.exe$" latest.yml || { echo "::error::latest.yml does not point at Kern3D-Setup.exe"; exit 1; }
+                  grep -q "^path: Kern3D-Setup-arm64.exe$" latest-arm64.yml || { echo "::error::latest-arm64.yml does not point at Kern3D-Setup-arm64.exe"; exit 1; }
+                  # one file per feed, as the feeds of the earlier releases
+                  for y in latest.yml latest-arm64.yml; do
+                      [ "$(grep -c -- "- url:" "$y")" = 1 ] || { echo "::error::$y lists more than one file"; exit 1; }
+                  done
+                  x64zip="$(unzip -l Kern3D-win-x64.zip)"; arm64zip="$(unzip -l Kern3D-win-arm64.zip)"
+                  if grep -q "Uninstall" <<<"$x64zip"; then echo "::error::zip has an uninstaller"; exit 1; fi
+                  grep -q "Kern3D.exe" <<<"$arm64zip" || { echo "::error::arm64 zip has no Kern3D.exe"; exit 1; }
+                  echo "::notice title=Windows files::$(ls | grep -E '\.(exe|zip|blockmap|yml)$' | tr '\n' ' ')"
+
+            - name: Install the x64 installer silently and start the app
+              shell: pwsh
+              run: |
+                  Start-Process -FilePath desktop\release\Kern3D-Setup.exe -ArgumentList "/S" -Wait
+                  $uninstaller = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter "Uninstall*.exe" | Select-Object -First 1
+                  if ($null -eq $uninstaller) { Write-Output "::error::no uninstaller after a silent install"; exit 1 }
+                  if ($uninstaller.Name -ne "Uninstall Kern3D.exe") { Write-Output "::error::uninstaller is $($uninstaller.Name)"; exit 1 }
+                  $exe = Join-Path $uninstaller.DirectoryName "Kern3D.exe"
+                  if (-not (Test-Path $exe)) { Write-Output "::error::no Kern3D.exe beside the uninstaller"; exit 1 }
+                  $p = Start-Process -FilePath $exe -PassThru
+                  Start-Sleep -Seconds 20
+                  if ($p.HasExited) { Write-Output "::error::Kern3D.exe exited with $($p.ExitCode)"; exit 1 }
+                  Stop-Process -Id $p.Id -Force
+                  Write-Output "::notice title=Windows install::installed to $($uninstaller.DirectoryName), started and ran 20 s"
 
             - uses: actions/upload-artifact@v4
               with:
-                  name: dist-${{ matrix.os }}
+                  name: dist-windows
                   if-no-files-found: error
                   path: |
                       desktop/release/*.exe
+                      desktop/release/*.zip
+                      desktop/release/*.blockmap
+                      desktop/release/latest*.yml
+
+    linux:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ inputs.tag || github.ref }}
+
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 24
+                  cache: npm
+
+            - name: Check that the tag matches package.json
+              if: env.RELEASE_TAG != ''
+              run: |
+                  VERSION="v$(node -p "require('./package.json').version")"
+                  [ "$RELEASE_TAG" = "$VERSION" ] || { echo "tag $RELEASE_TAG != package.json $VERSION"; exit 1; }
+
+            - name: Tools for rpm and the start check
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y rpm xvfb
+
+            - name: Build web app
+              run: |
+                  npm ci
+                  npm run build
+
+            - name: Build AppImage, deb, rpm, tar.gz (x64, arm64)
+              working-directory: desktop
+              run: |
+                  npm ci
+                  npm run prepare-app
+                  # AppImage + tar.gz apart from deb + rpm: the latter leave a package-type file in
+                  # the unpacked app, which must not end up in an AppImage (it would pick the wrong updater)
+                  npx electron-builder --linux AppImage tar.gz --x64 --publish never
+                  npx electron-builder --linux deb rpm --x64 --publish never -c.directories.output=release-pkg-x64
+                  npx electron-builder --linux AppImage tar.gz --arm64 --publish never \
+                      -c.directories.output=release-arm64 '-c.appImage.artifactName=Kern3D-aarch64.${ext}'
+                  npx electron-builder --linux deb rpm --arm64 --publish never -c.directories.output=release-pkg-arm64 \
+                      '-c.deb.artifactName=Kern3D-arm64.${ext}' '-c.rpm.artifactName=Kern3D-aarch64.${ext}'
+                  mv release-pkg-x64/Kern3D-amd64.deb release-pkg-x64/Kern3D-x86_64.rpm release/
+                  mv release-arm64/Kern3D-aarch64.AppImage release-arm64/Kern3D-linux-arm64.tar.gz release-arm64/latest-linux-arm64.yml release/
+                  mv release-pkg-arm64/Kern3D-arm64.deb release-pkg-arm64/Kern3D-aarch64.rpm release/
+
+            - name: Check the packages and the update feeds
+              working-directory: desktop/release
+              run: |
+                  set -e
+                  ls -la
+                  cat latest-linux.yml latest-linux-arm64.yml
+                  grep -q "^path: Kern3D-x86_64.AppImage$" latest-linux.yml || { echo "::error::latest-linux.yml does not point at Kern3D-x86_64.AppImage"; exit 1; }
+                  grep -q "^path: Kern3D-aarch64.AppImage$" latest-linux-arm64.yml || { echo "::error::latest-linux-arm64.yml does not point at Kern3D-aarch64.AppImage"; exit 1; }
+                  for y in latest-linux.yml latest-linux-arm64.yml; do
+                      [ "$(grep -c -- "- url:" "$y")" = 1 ] || { echo "::error::$y lists more than one file"; exit 1; }
+                  done
+                  # the AppImage and the tar.gz must not carry package-type (deb/rpm updater)
+                  ./Kern3D-x86_64.AppImage --appimage-extract >/dev/null
+                  [ ! -e squashfs-root/resources/package-type ] || { echo "::error::package-type in the AppImage"; exit 1; }
+                  grep -H "Categories" squashfs-root/*.desktop
+                  tarlist="$(tar tzf Kern3D-linux-x64.tar.gz)"
+                  if grep -q package-type <<<"$tarlist"; then echo "::error::package-type in the tar.gz"; exit 1; fi
+                  file squashfs-root/kern3d
+                  mkdir arm64tar && tar xzf Kern3D-linux-arm64.tar.gz -C arm64tar
+                  armfile="$(file arm64tar/*/kern3d)"; echo "$armfile"
+                  grep -q aarch64 <<<"$armfile" || { echo "::error::arm64 tar.gz is not aarch64"; exit 1; }
+                  rm -rf arm64tar
+                  for deb in Kern3D-amd64.deb Kern3D-arm64.deb; do
+                      dpkg-deb -f "$deb" Package Architecture Section
+                      list="$(dpkg-deb -c "$deb")"
+                      grep -q "usr/lib/udev/rules.d/60-kern3d.rules" <<<"$list" || { echo "::error::no udev rule in $deb"; exit 1; }
+                      grep -q "resources/package-type" <<<"$list" || { echo "::error::no package-type in $deb"; exit 1; }
+                      rm -rf debx && mkdir debx && dpkg-deb -x "$deb" debx
+                      cat debx/usr/share/applications/*.desktop
+                      grep -q "^Categories=Graphics;Engineering;" debx/usr/share/applications/*.desktop || { echo "::error::Categories in $deb"; exit 1; }
+                      rm -rf debx
+                  done
+                  for rpm in Kern3D-x86_64.rpm Kern3D-aarch64.rpm; do
+                      rpm -qp --queryformat '%{NAME} %{VERSION} %{ARCH}\n' "$rpm"
+                      list="$(rpm -qlp "$rpm")"
+                      grep -q "/usr/lib/udev/rules.d/60-kern3d.rules" <<<"$list" || { echo "::error::no udev rule in $rpm"; exit 1; }
+                      grep -q "/usr/share/applications/" <<<"$list" || { echo "::error::no .desktop in $rpm"; exit 1; }
+                  done
+                  [ "$(dpkg-deb -f Kern3D-arm64.deb Architecture)" = "arm64" ]
+                  [ "$(rpm -qp --queryformat '%{ARCH}' Kern3D-aarch64.rpm)" = "aarch64" ]
+                  rm -rf squashfs-root
+                  echo "::notice title=Linux files::$(ls | grep -E '\.(AppImage|deb|rpm|gz|yml)$' | tr '\n' ' ')"
+
+            - name: Start the AppImage and the installed deb (x64)
+              working-directory: desktop/release
+              run: |
+                  ./Kern3D-x86_64.AppImage --appimage-extract >/dev/null
+                  set +e
+                  APPIMAGE="$PWD/Kern3D-x86_64.AppImage" xvfb-run -a timeout 20 squashfs-root/AppRun
+                  code=$?
+                  [ $code -eq 124 ] || { echo "::error::the AppImage exited with $code"; exit 1; }
+                  set -e
+                  sudo apt-get install -y ./Kern3D-amd64.deb
+                  ls -la /usr/bin/kern3d /usr/lib/udev/rules.d/60-kern3d.rules
+                  set +e
+                  xvfb-run -a timeout 20 kern3d
+                  code=$?
+                  [ $code -eq 124 ] || { echo "::error::the deb install exited with $code"; exit 1; }
+                  rm -rf squashfs-root
+                  echo "::notice title=Linux start::AppImage and installed deb ran 20 s under xvfb"
+
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: dist-linux
+                  if-no-files-found: error
+                  path: |
                       desktop/release/*.AppImage
+                      desktop/release/*.deb
+                      desktop/release/*.rpm
+                      desktop/release/*.tar.gz
+                      desktop/release/latest*.yml
+
+    mac:
+        runs-on: macos-15
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ inputs.tag || github.ref }}
+
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 24
+                  cache: npm
+
+            - name: Check that the tag matches package.json
+              if: env.RELEASE_TAG != ''
+              run: |
+                  VERSION="v$(node -p "require('./package.json').version")"
+                  [ "$RELEASE_TAG" = "$VERSION" ] || { echo "tag $RELEASE_TAG != package.json $VERSION"; exit 1; }
+
+            - name: Build web app
+              run: |
+                  npm ci
+                  npm run build
+
+            - name: Build dmg and zip (arm64, x64), ad-hoc signed
+              working-directory: desktop
+              run: |
+                  npm ci
+                  npm run prepare-app
+                  npx electron-builder --mac dmg zip --arm64 --x64 --publish never
+
+            - name: Check signatures, architectures and the update feed
+              working-directory: desktop/release
+              run: |
+                  set -e
+                  ls -la
+                  cat latest-mac.yml
+                  for f in Kern3D-mac-arm64.dmg Kern3D-mac-x64.dmg Kern3D-mac-arm64.zip Kern3D-mac-x64.zip latest-mac.yml; do
+                      [ -f "$f" ] || { echo "::error::missing $f"; exit 1; }
+                  done
+                  grep -q "url: Kern3D-mac-arm64.zip" latest-mac.yml && grep -q "url: Kern3D-mac-x64.zip" latest-mac.yml
+                  for arch in arm64 x64; do
+                      rm -rf "z-$arch" && mkdir "z-$arch"
+                      ditto -x -k "Kern3D-mac-$arch.zip" "z-$arch"
+                      app="z-$arch/Kern3D.app"
+                      codesign --verify --deep --strict --verbose=2 "$app"
+                      sig="$(codesign -dv "$app" 2>&1)"; echo "$sig"
+                      grep -q "Signature=adhoc" <<<"$sig" || { echo "::error::$arch app is not ad-hoc signed"; exit 1; }
+                      archs="$(lipo -archs "$app/Contents/MacOS/Kern3D")"; echo "$arch: $archs"
+                      want=arm64; [ "$arch" = x64 ] && want=x86_64
+                      [ "$archs" = "$want" ] || { echo "::error::$arch app binary is $archs"; exit 1; }
+                      mnt=$(hdiutil attach -nobrowse -readonly "Kern3D-mac-$arch.dmg" | awk -F'\t' '/\/Volumes\//{print $NF}')
+                      codesign --verify --deep --strict "$mnt/Kern3D.app"
+                      hdiutil detach "$mnt"
+                  done
+                  echo "::notice title=macOS files::$(ls | grep -E '\.(dmg|zip|blockmap|yml)$' | tr '\n' ' ')"
+
+            - name: Start both apps
+              working-directory: desktop/release
+              run: |
+                  for arch in arm64 x64; do
+                      "z-$arch/Kern3D.app/Contents/MacOS/Kern3D" &
+                      pid=$!
+                      sleep 20
+                      kill -0 $pid || { echo "::error::the $arch app exited"; exit 1; }
+                      kill $pid
+                      wait $pid || true
+                  done
+                  rm -rf z-arm64 z-x64
+                  echo "::notice title=macOS start::arm64 and x64 (Rosetta) apps ran 20 s"
+
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: dist-mac
+                  if-no-files-found: error
+                  path: |
+                      desktop/release/*.dmg
+                      desktop/release/*.zip
                       desktop/release/*.blockmap
                       desktop/release/latest*.yml
 
     release:
-        needs: build
+        needs: [windows, linux, mac]
+        if: github.ref_type == 'tag' || inputs.tag != ''
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v4
@@ -83,7 +325,7 @@ jobs:
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
               run: |
-                  TAG="${{ inputs.tag || github.ref_name }}"
+                  TAG="$RELEASE_TAG"
                   # notes: this version's section of CHANGELOG.md, then how to install
                   NOTES="$RUNNER_TEMP/notes.md"
                   node scripts/release-notes.mjs "${TAG#v}" > "$NOTES"

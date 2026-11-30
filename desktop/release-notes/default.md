@@ -1,7 +1,8 @@
 **Установка**
-- **Windows:** скачайте `Kern3D-Setup.exe` и запустите. Если Windows покажет окно «Система Windows защитила ваш компьютер», нажмите «Подробнее» → «Выполнить в любом случае».
-- **Linux:** скачайте `Kern3D-x86_64.AppImage`, сделайте файл исполняемым (`chmod +x Kern3D-x86_64.AppImage`) и запустите.
+- **Windows:** скачайте `Kern3D-Setup.exe` (на компьютере с ARM — `Kern3D-Setup-arm64.exe`) и запустите. Если Windows покажет окно «Система Windows защитила ваш компьютер», нажмите «Подробнее» → «Выполнить в любом случае». Без установки: `Kern3D-win-x64.zip` / `Kern3D-win-arm64.zip` — распакуйте и запустите `Kern3D.exe`.
+- **Linux:** скачайте `Kern3D-x86_64.AppImage` (ARM — `Kern3D-aarch64.AppImage`), сделайте файл исполняемым (`chmod +x Kern3D-x86_64.AppImage`) и запустите. Пакеты: `Kern3D-amd64.deb` / `Kern3D-arm64.deb` (`sudo apt install ./Kern3D-amd64.deb`), `Kern3D-x86_64.rpm` / `Kern3D-aarch64.rpm` (`sudo dnf install ./Kern3D-x86_64.rpm`), архивы `Kern3D-linux-x64.tar.gz` / `Kern3D-linux-arm64.tar.gz`. Для станков по USB добавьте себя в группу `dialout`: `sudo usermod -aG dialout $USER` и войдите в систему заново.
+- **macOS:** `Kern3D-mac-arm64.dmg` — для Mac с Apple Silicon (M1 и новее), `Kern3D-mac-x64.dmg` — для Mac с Intel (есть и `.zip`). Перетащите Kern3D в «Программы». Программа не подписана сертификатом Apple: при первом запуске нажмите на неё правой кнопкой → «Открыть» (на macOS 15 и новее: «Системные настройки» → «Конфиденциальность и безопасность» → «Всё равно открыть»). Если macOS пишет, что программа повреждена: `xattr -cr /Applications/Kern3D.app`.
 
-Установленная программа обновляется сама: проверяет новые версии при запуске, скачивает их в фоне и предлагает перезапуститься.
+Установщик Windows и AppImage обновляются сами: проверяют новые версии при запуске, скачивают их в фоне и предлагают перезапуститься. Остальные сборки (deb, rpm, zip, tar.gz, macOS) сообщают о новой версии и открывают страницу загрузки.
 
 Онлайн-версия без установки: https://genesishpa.github.io/kern3d/
