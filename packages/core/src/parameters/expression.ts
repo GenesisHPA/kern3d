@@ -6,7 +6,6 @@ import { I18n } from "../i18n";
 import {
     ANGLE_UNITS,
     combineUnitSpecs,
-    LENGTH_UNITS,
     mergeUnitSpecs,
     UNITLESS,
     type UnitSpec,
@@ -14,7 +13,6 @@ import {
     unitSpecLabel,
     unitSpecRoot,
 } from "./unitSpec";
-import { readUnitSuffix } from "./unitSuffix";
 
 /** Parameter values: a literal number or an expression string like `width * 2 + 10`. */
 export type ParameterValue = number | string;
@@ -273,7 +271,7 @@ class Parser {
         if (this.source[this.pos] !== ")")
             return Result.err(I18n.translate("error.expression.missingClosingParenthesis"));
         this.pos++;
-        return Result.ok(this.withUnitSuffix(value.value));
+        return value;
     }
 
     private parseNumber(): Result<EvaluatedValue> {
@@ -283,23 +281,7 @@ class Parser {
                 I18n.translate("error.expression.unexpectedCharacter{0}", this.source[this.pos]),
             );
         this.pos += match[0].length;
-        return Result.ok(this.withUnitSuffix({ value: Number(match[0]), unit: UNITLESS }));
-    }
-
-    /**
-     * A unit written after a number or a parenthesized group — `1 in`, `(1/2)"`, `30°` — turns
-     * it into millimetres or degrees carrying that unit. A unitless value only: `w in` would
-     * otherwise rescale a length that already has one.
-     */
-    private withUnitSuffix(value: EvaluatedValue): EvaluatedValue {
-        if (!unitSpecEquals(value.unit, UNITLESS)) return value;
-        const suffix = readUnitSuffix(this.source.slice(this.pos));
-        if (suffix === undefined) return value;
-        this.pos += suffix.length;
-        return {
-            value: value.value * suffix.factor,
-            unit: suffix.kind === "length" ? LENGTH_UNITS : ANGLE_UNITS,
-        };
+        return Result.ok({ value: Number(match[0]), unit: UNITLESS });
     }
 
     private parseIdentifier(): Result<EvaluatedValue> {
