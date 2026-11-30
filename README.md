@@ -12,7 +12,7 @@
   <a href="https://genesistactical.net/kern3d/">Страница проекта</a> ·
   <a href="./docs/FAQ.md"><strong>FAQ: где что находится</strong></a> ·
   <a href="./docs/guide/README.md"><strong>Справка</strong></a> ·
-  <a href="https://t.me/HPA_AirSoft_System_Development/71332">Группа в Telegram</a>
+  <a href="https://t.me/kern3d">Группа в Telegram</a>
 </p>
 
 ## Что это
