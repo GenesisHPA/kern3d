@@ -430,7 +430,8 @@ export function jobFromSolid(
             });
         // rounds done step-down, as a flat mill does them: fine levels a 0.05 mm cusp apart, each
         // taking only the band the roughing left (no ball mill needed)
-        const fine = mills.at(-1);
+        // 3 mm is fine enough for steps on rounds (a smaller one only takes much longer)
+        const fine = mills.find((t) => t.diameter <= 3) ?? mills.at(-1);
         if (fine && rougher)
             finishing.push({
                 ...base,
