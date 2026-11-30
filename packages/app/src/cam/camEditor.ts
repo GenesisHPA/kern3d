@@ -1392,6 +1392,10 @@ export class MillEditor {
                     numberField(m.heights.clearance, (v) => edit(() => (m.heights.clearance = v))),
                 ),
                 row(
+                    "mill.arcs",
+                    checkbox(m.arcs !== false, (v) => edit(() => (m.arcs = v))),
+                ),
+                row(
                     "mill.stayDown",
                     checkbox(m.heights.stayDown !== false, (v) => edit(() => (m.heights.stayDown = v))),
                 ),

@@ -1560,6 +1560,7 @@ export default {
         "mill.setup.A": "Side A (not cut out)",
         "mill.setup.B": "Side B (turned over, cut out)",
         "mill.stayDown": "Stay down between rings (fewer air moves)",
+        "mill.arcs": "Arcs G2/G3 (a shorter program, smoother motion)",
         "mill.finishOnly": "Finishing only (the roughing is its own operation, earlier)",
         "mill.op.rough3d": "3D roughing",
         "mill.op.rough3d.hint": "Clear the material round a 3D part level by level, leaving an allowance",

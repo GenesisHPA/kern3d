@@ -1688,6 +1688,7 @@ export const I18N_KEYS = [
     "mill.setup.A",
     "mill.setup.B",
     "mill.stayDown",
+    "mill.arcs",
     "mill.finishOnly",
     "mill.sendStation",
     "mill.sendStation.address",

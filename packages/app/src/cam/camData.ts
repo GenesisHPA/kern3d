@@ -138,6 +138,7 @@ export function parseMillJob(json: string | undefined): MillJob {
                 depth: num(m.depth, base.machine.depth),
                 height: num(m.height, base.machine.height),
                 coolant: m.coolant === true,
+                arcs: m.arcs !== false,
             },
             vfd: { ...base.vfd, ...(typeof raw?.vfd === "object" ? raw.vfd : {}) },
             shapes: Array.isArray(raw?.shapes)

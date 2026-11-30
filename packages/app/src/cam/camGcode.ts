@@ -1,6 +1,7 @@
 // Part of the Kern3D project (based on Chili3D), under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
+import { fitArcs } from "./arcFit";
 import { withoutSpindle } from "./camRun";
 import { type CamTool, isKnife } from "./camTools";
 import { knifeCanDo } from "./dragKnife";
@@ -25,6 +26,8 @@ export interface MillMachine {
     depth: number;
     height: number;
     coolant: boolean;
+    /** Runs of cuts on a circle written as G2/G3 (within 0.005 mm); undefined — on. */
+    arcs?: boolean;
 }
 
 export function defaultMillMachine(): MillMachine {
@@ -157,7 +160,52 @@ export function millProgram(
         if (!knife) seconds += spindleOn(out, m, c.rpm);
         let mode = "";
         let feed = -1;
-        for (const mv of list) {
+        // runs of cuts that lie on a circle written as one G2/G3 (setting «Дуги G2/G3»)
+        const arcs = !knife && m.arcs !== false;
+        for (let li = 0; li < list.length; li++) {
+            const mv = list[li];
+            if (arcs && mv.type === "feed") {
+                let end = li;
+                while (end + 1 < list.length && list[end + 1].type === "feed") end++;
+                if (end - li >= 3) {
+                    const run = list.slice(li, end + 1);
+                    const pieces = fitArcs(pos, run);
+                    if (pieces.some((q) => q.kind === "arc")) {
+                        const start0 = pos;
+                        for (const q of pieces) {
+                            const to = q.to;
+                            const g = q.kind === "line" ? "G1" : q.clockwise ? "G2" : "G3";
+                            const words = [g === mode ? "" : g];
+                            if (to.x !== pos.x || q.kind === "arc") words.push(`X${f(to.x)}`);
+                            if (to.y !== pos.y || q.kind === "arc") words.push(`Y${f(to.y)}`);
+                            if (to.z !== pos.z) words.push(`Z${f(to.z)}`);
+                            if (q.kind === "arc") words.push(`I${f(q.cx - pos.x)}`, `J${f(q.cy - pos.y)}`);
+                            if (c.feed !== feed) {
+                                words.push(`F${Math.round(c.feed)}`);
+                                feed = c.feed;
+                            }
+                            out.push(words.filter((w) => w !== "").join(" "));
+                            mode = g;
+                            pos = { x: to.x, y: to.y, z: to.z };
+                        }
+                        for (const r of run) {
+                            b.minX = Math.min(b.minX, r.x);
+                            b.minY = Math.min(b.minY, r.y);
+                            b.maxX = Math.max(b.maxX, r.x);
+                            b.maxY = Math.max(b.maxY, r.y);
+                            b.minZ = Math.min(b.minZ, r.z);
+                        }
+                        // the time as the straight pieces' (the arcs follow them within 0.005 mm)
+                        let prev = start0;
+                        for (const r of run) {
+                            seconds += (Math.hypot(r.x - prev.x, r.y - prev.y, r.z - prev.z) / c.feed) * 60;
+                            prev = r;
+                        }
+                        li = end;
+                        continue;
+                    }
+                }
+            }
             const g = mv.type === "rapid" ? "G0" : "G1";
             const want = mv.type === "rapid" ? m.rapidFeed : mv.type === "plunge" ? c.plunge : c.feed;
             const words = [g === mode ? "" : g];
