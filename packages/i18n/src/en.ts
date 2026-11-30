@@ -1104,6 +1104,10 @@ export default {
         "ribbon.tab.manager": "Manager",
         "ribbon.tab.plugin": "Plugin",
         "ribbon.tab.sketch": "Sketch",
+        "sketch.conflictHeld{0}{1}":
+            "Constraint {0} conflicts with: {1}. The geometry was left as it was — delete this constraint or undo (Ctrl+Z)",
+        "sketch.conflictWith{0}{1}":
+            "Constraint {0} conflicts with: {1}. Delete this constraint or undo (Ctrl+Z)",
         "sketch.conflicting": "Conflicting constraints",
         "sketch.solveFailed": "The sketch could not be solved — that change did not take",
         "sketch.conicRho": "Rho",

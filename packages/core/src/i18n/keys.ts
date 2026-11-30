@@ -1040,6 +1040,8 @@ export const I18N_KEYS = [
     "ribbon.tab.parametric",
     "ribbon.tab.plugin",
     "ribbon.tab.sketch",
+    "sketch.conflictHeld{0}{1}",
+    "sketch.conflictWith{0}{1}",
     "sketch.conflicting",
     "sketch.solveFailed",
     "sketch.conicRho",

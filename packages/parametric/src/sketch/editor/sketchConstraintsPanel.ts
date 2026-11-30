@@ -101,6 +101,17 @@ function constraintLabel(constraint: SketchConstraintData, display: RadiusDispla
 }
 
 /**
+ * A constraint as the messages name it — `#7 Equal`, `#3 Distance 60` — the same `#id`, name
+ * and value its row in the list carries, so a message can be matched to a row at a glance.
+ */
+export function describeConstraint(constraint: SketchConstraintData): string {
+    const display = radiusDisplayOf(constraint);
+    const datum = datumText(constraint, display);
+    const name = `#${constraint.id} ${I18n.translate(constraintLabel(constraint, display))}`;
+    return datum === undefined ? name : `${name} ${datum}`;
+}
+
+/**
  * The value a row carries, in the same reading its badge on the canvas uses — one
  * formatter, so the list and the canvas can never disagree about the number or about
  * the parentheses that mark a driven one.

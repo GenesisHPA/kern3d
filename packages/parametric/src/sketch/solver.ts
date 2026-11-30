@@ -111,6 +111,11 @@ function projectOntoCircle(
 export interface SolveOutcome {
     result: SolveResultInfo;
     dofs: number;
+    /**
+     * True when the solve came back Conflicting and the geometry was put back where the last
+     * consistent solve (or the load) left it — see `SketchSolver.solve`.
+     */
+    held?: boolean;
 }
 
 /**
@@ -526,6 +531,14 @@ export class SketchSolver implements ExternalEntityHost {
      */
     private idCountersPersisted = false;
     private idAllocatedSinceLoad = false;
+    /**
+     * Each real entity's params as the last consistent fine solve (or the load) left them.
+     * A Conflicting solve is put back onto these: garlic answers an over-constrained system
+     * with a least-squares compromise that satisfies none of the clashing constraints, so a
+     * new "equal" between lines dimensioned 60 and 25 would leave both at 48.33. Keyed by
+     * entity, not by garlic param id, so `reset` (which renumbers params) cannot mismatch it.
+     */
+    private lastConsistent = new Map<number, number[]>();
 
     constructor(plane: Plane, data?: SketchData, scope: Scope = EMPTY_SCOPE) {
         this.plane = plane;
@@ -535,6 +548,7 @@ export class SketchSolver implements ExternalEntityHost {
         if (data !== undefined) {
             this.loadData(data);
         }
+        this.rememberConsistent();
     }
 
     /** Expression datums that failed to resolve at the last load or scope change. */
@@ -1914,6 +1928,13 @@ export class SketchSolver implements ExternalEntityHost {
 
     // ------------------------------------------------------------------ Solving
 
+    /**
+     * Solves the system. A fine solve that comes back Conflicting does not keep garlic's
+     * compromise: every entity goes back to where the last consistent solve left it, so a
+     * constraint that clashes with the sketch is flagged (the diagnostics still name it)
+     * without moving anything — the user deletes it or undoes, and nothing else changed.
+     * Entities added since then keep the values they have.
+     */
     solve(fine: boolean): SolveOutcome {
         this.syncAngleDatumSide();
         let report = this.system.solve(fine);
@@ -1925,6 +1946,12 @@ export class SketchSolver implements ExternalEntityHost {
             report = this.system.solve(true);
             this.refreshCache();
         }
+        let held = false;
+        if (fine && report.result === "Conflicting") {
+            held = this.restoreConsistent();
+        } else if (fine) {
+            this.rememberConsistent();
+        }
         // the arrays come last: the seeds are only settled once the solver is, and an
         // instance carries no constraints of its own, so placing one is not something to
         // solve for — it is where the seed's solved position puts it
@@ -1932,7 +1959,34 @@ export class SketchSolver implements ExternalEntityHost {
         return {
             result: report.result,
             dofs: this.dofCount(),
+            ...(held ? { held } : {}),
         };
+    }
+
+    /** Only the entities whose params are the user's: no external, array instance or offset copy. */
+    private ownsGeometry(id: number): boolean {
+        return id >= 0 && !this.derivedEntities.has(id) && this.entityTypes.get(id) !== "offsetCurve";
+    }
+
+    private rememberConsistent(): void {
+        this.lastConsistent = new Map();
+        for (const [id, values] of this.entityCache) {
+            if (this.ownsGeometry(id)) this.lastConsistent.set(id, values.slice());
+        }
+    }
+
+    /** Puts the remembered params back; answers whether anything was there to put back. */
+    private restoreConsistent(): boolean {
+        let restored = false;
+        for (const [id, values] of this.lastConsistent) {
+            const paramIds = this.entityParams.get(id);
+            if (paramIds === undefined || paramIds.length !== values.length || !this.ownsGeometry(id))
+                continue;
+            paramIds.forEach((paramId, index) => this.system.set_param(paramId, values[index]));
+            this.entityCache.set(id, values.slice());
+            restored = true;
+        }
+        return restored;
     }
 
     /**
@@ -3603,6 +3657,9 @@ export class SketchSolver implements ExternalEntityHost {
         // normalize roles for documents written before role derivation (and for
         // hand-edited data): an unpinned ref any constraint references is a profile
         syncExternalRoles({ constraints: data.constraints, externalRefs: [...this.external.refs] });
+        // the geometry as saved is the consistent state: a sketch stored over-constrained
+        // reopens where it was rather than at the solver's compromise
+        this.rememberConsistent();
         this.solve(true);
     }
 

@@ -14,6 +14,7 @@ import style from "../../src/sketch/editor/sketchConstraintsPanel.module.css";
 import { SketchEditor } from "../../src/sketch/editor/sketchEditor";
 import { ConstraintKind, SKETCH_ORIGIN_ID, type SketchPointRef } from "../../src/sketch/sketchModel";
 import { SketchNode } from "../../src/sketch/sketchNode";
+import { equalConstraintFor } from "../../src/sketch/solverEntities";
 import "./setup";
 
 function setup() {
@@ -130,6 +131,52 @@ describe("SketchEditor constraint diagnostics", () => {
             editor.solve(true);
             expect(ctx.tips.at(-1)?.key).toBe("sketch.conflicting");
         } finally {
+            ctx.cleanup();
+        }
+    });
+
+    test("a new constraint that conflicts leaves the geometry and names the clash", () => {
+        const ctx = setup();
+        const toasts: { key: I18nKeys; args: any[] }[] = [];
+        const onToast = (key: I18nKeys, ...args: any[]) => toasts.push({ key, args });
+        PubSub.default.sub("showToast", onToast);
+        try {
+            const editor = enterSketch(ctx.doc);
+            const a = editor.solver.addLine(0, 0, 55, 0);
+            const b = editor.solver.addLine(0, 20, 30, 20);
+            editor.solver.addConstraint({ kind: ConstraintKind.P2PDistance, refs: lineRefs(a), datum: 60 });
+            editor.solver.addConstraint({ kind: ConstraintKind.P2PDistance, refs: lineRefs(b), datum: 25 });
+            editor.solve(true);
+            expect(toasts).toEqual([]);
+
+            const equal = editor.solver.addConstraint(equalConstraintFor("line", a, b)!);
+            editor.solve(true);
+
+            const length = (line: number) => {
+                const [p, q] = lineRefs(line).map((ref) => editor.solver.pointOf(ref));
+                return Math.hypot(q[0] - p[0], q[1] - p[1]);
+            };
+            expect(length(a)).toBeCloseTo(60, 6);
+            expect(length(b)).toBeCloseTo(25, 6);
+            expect(editor.diagnostics.conflicting).toContain(equal);
+            expect(toasts).toHaveLength(1);
+            expect(toasts[0].key).toBe("sketch.conflictHeld{0}{1}");
+            expect(toasts[0].args[0]).toBe(`#${equal} ${I18n.translate("command.constraint.equal")}`);
+            expect(toasts[0].args[1]).toMatch(/60/);
+            // the list names it by the same #id, flagged
+            editor.toggleConstraintsPanel();
+            expect(ctx.panels.at(-1)!.content.textContent).toContain(`#${equal}`);
+
+            // a second solve of the same conflict says nothing new
+            editor.solve(true);
+            expect(toasts).toHaveLength(1);
+
+            editor.deleteConstraints([equal]);
+            expect(editor.diagnostics.conflicting).toEqual([]);
+            expect(length(a)).toBeCloseTo(60, 6);
+            expect(length(b)).toBeCloseTo(25, 6);
+        } finally {
+            PubSub.default.remove("showToast", onToast);
             ctx.cleanup();
         }
     });

@@ -59,7 +59,7 @@ import { type SketchDiagnostics, SketchSolver, type SolveOutcome } from "../solv
 import * as datumPrompt from "./datumPrompt";
 import { type DimensionAnchor, datumReading } from "./dimensionLayout";
 import { SketchAnnotationManager } from "./sketchAnnotations";
-import { SketchConstraintsPanel } from "./sketchConstraintsPanel";
+import { describeConstraint, SketchConstraintsPanel } from "./sketchConstraintsPanel";
 import { SketchEntityPanel } from "./sketchEntityPanel";
 import { SketchEventHandler } from "./sketchEventHandler";
 import { promptSketchText, type SketchTextEdit } from "./sketchTextPrompt";
@@ -941,8 +941,10 @@ export class SketchEditor implements IDisposable {
         // colouring rides along with it: it is structural — which params the constraints
         // pin — so a drag frame cannot change it, and it is not free at sketch size.
         if (fine) {
+            const before = this.sketchDiagnostics.conflicting;
             this.sketchDiagnostics = this.solver.diagnose();
             this.publishConstraintColors();
+            this.reportNewConflict(before, outcome);
         }
         this.annotations.setConflictingConstraints(this.sketchDiagnostics.conflicting);
         this.annotations.setRedundantConstraints(this.sketchDiagnostics.redundant);
@@ -951,6 +953,32 @@ export class SketchEditor implements IDisposable {
         this.constraintsPanel?.refresh();
         if (this.sizedEntity !== undefined) this.entityPanel?.show(entitySize(this.solver, this.sizedEntity));
         return outcome;
+    }
+
+    /**
+     * Says which constraints clash the moment a conflict appears. The solver has already put
+     * the geometry back (`SolveOutcome.held`), so what the user sees is a sketch that did not
+     * move and a badge flagged red — this names the newcomer and what it contradicts by the
+     * same `#id` the constraint list shows, where its delete button is (Ctrl+Z works too).
+     */
+    private reportNewConflict(before: readonly number[], outcome: SolveOutcome): void {
+        const now = this.sketchDiagnostics.conflicting;
+        const added = now.filter((id) => !before.includes(id));
+        if (outcome.result !== "Conflicting" || added.length === 0) return;
+        const constraints = new Map(this.solver.toData().constraints.map((c) => [c.id, c]));
+        const name = (id: number) => {
+            const constraint = constraints.get(id);
+            return constraint === undefined ? `#${id}` : describeConstraint(constraint);
+        };
+        // ids are allocated max + 1, so the newest of the flagged ones is the one just added
+        const newest = Math.max(...added);
+        const others = now.filter((id) => id !== newest);
+        PubSub.default.pub(
+            "showToast",
+            outcome.held === true ? "sketch.conflictHeld{0}{1}" : "sketch.conflictWith{0}{1}",
+            name(newest),
+            others.length > 0 ? others.map(name).join(", ") : "—",
+        );
     }
 
     /** Tolerance of 8 screen pixels in sketch-plane units at the sketch origin (0 when unavailable). */

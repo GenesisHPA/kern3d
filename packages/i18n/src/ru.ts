@@ -970,6 +970,10 @@ export default {
         "ribbon.tab.manager": "Утилиты",
         "ribbon.tab.plugin": "Расширение",
         "ribbon.tab.sketch": "Эскиз",
+        "sketch.conflictHeld{0}{1}":
+            "Ограничение {0} противоречит: {1}. Геометрия оставлена как была — удалите это ограничение или отмените (Ctrl+Z)",
+        "sketch.conflictWith{0}{1}":
+            "Ограничение {0} противоречит: {1}. Удалите это ограничение или отмените (Ctrl+Z)",
         "sketch.conflicting": "Конфликтующие ограничения",
         "sketch.solveFailed": "Эскиз не удалось решить — это изменение не применилось",
         "sketch.conicRho": "Rho",
