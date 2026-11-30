@@ -336,7 +336,12 @@ export function operationMoves(
                 surface,
                 tips,
                 tool,
-                { stepOver: c.stepOver, maxDepth: op.depth, alongY: op.alongY === true },
+                {
+                    stepOver: c.stepOver,
+                    stepDown: c.stepOver,
+                    maxDepth: op.depth,
+                    alongY: op.alongY === true,
+                },
                 h.safeZ,
             );
         const st = {
@@ -352,11 +357,10 @@ export function operationMoves(
             { stepDown: c.stepDown, stepOver: c.stepOver, maxDepth: op.depth, climb: op.climb },
             st,
         );
-        let from = 0;
-        for (const l of levelsCut) {
-            for (const r of l.rounds.flat()) cutRing(path, r, [l.z], { ramp: op.ramp, from });
-            from = l.z;
-        }
+        // cavity by cavity: each pass from the level above it in the same area
+        for (const pass of levelsCut)
+            for (const r of pass.rounds.flat())
+                cutRing(path, r, [pass.z], { ramp: op.ramp, from: pass.from });
         return path.moves;
     }
     if (op.kind === "helix" || op.kind === "thread") return helixMoves(op, tool, h, c.stepDown);

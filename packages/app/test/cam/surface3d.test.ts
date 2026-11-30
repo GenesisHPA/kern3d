@@ -64,7 +64,11 @@ describe("3D milling on a height field", () => {
             { stepDown: 2, stepOver: 2.5, maxDepth: 10, climb: true },
             stock,
         );
-        expect(levels.map((l) => +l.z.toFixed(3))).toEqual([-2, -4, -6, -8, -10]);
+        expect([...new Set(levels.map((l) => +l.z.toFixed(3)))].sort((a, b) => b - a)).toEqual([
+            -2, -4, -6, -8, -10,
+        ]);
+        // each pass starts where the one above it ended
+        for (const l of levels) expect(l.from).toBeGreaterThan(l.z);
         // the top level: a ring round the apex, which stays (the tool centre ≥ r + 0.3 off it)
         for (const l of levels)
             for (const ring of l.rounds.flat())
@@ -100,5 +104,102 @@ describe("3D milling on a height field", () => {
         expect(
             operationMoves({ ...op, kind: "rough3d", toolId: flat.id }, flat, h, f).length,
         ).toBeGreaterThan(10);
+    });
+
+    test("two cavities with a wall between: finished one by one, never over the wall", () => {
+        // a block 60×40, top Z 0, two pockets 15×20 down to Z −8 with upright walls
+        const rects: [number, number, number, number, number][] = [
+            [0, 0, 60, 10, 0],
+            [0, 30, 60, 40, 0],
+            [0, 10, 10, 30, 0],
+            [25, 10, 35, 30, 0],
+            [50, 10, 60, 30, 0],
+            [10, 10, 25, 30, -8],
+            [35, 10, 50, 30, -8],
+        ];
+        const position: number[] = [];
+        const index: number[] = [];
+        for (const [x0, y0, x1, y1, z] of rects) {
+            const b = position.length / 3;
+            position.push(x0, y0, z, x1, y0, z, x1, y1, z, x0, y1, z);
+            index.push(b, b + 1, b + 2, b, b + 2, b + 3);
+        }
+        const block = { minX: 0, minY: 0, width: 60, height: 40, top: 0, bottom: -12 };
+        const g = heightField({ position, index }, block);
+        const height = (x: number, y: number) => {
+            for (const [x0, y0, x1, y1, z] of rects.slice(5))
+                if (x > x0 && x < x1 && y > y0 && y < y1) return z;
+            return x >= 0 && y >= 0 && x <= 60 && y <= 40 ? 0 : -12;
+        };
+        const tips = tipHeights(g, ball, 0);
+        const moves = finish3d(
+            g,
+            tips,
+            ball,
+            { stepOver: 0.5, stepDown: 0.5, maxDepth: 12, alongY: false },
+            5,
+        );
+        // no feed move rides over higher ground than its two ends (it would climb the wall)
+        let prev = moves[0];
+        for (const m of moves.slice(1)) {
+            if (m.type === "feed" && prev.type !== "rapid") {
+                const n = Math.ceil(Math.hypot(m.x - prev.x, m.y - prev.y) / 0.2);
+                for (let i = 1; i < n; i++) {
+                    const t = i / n;
+                    const x = prev.x + (m.x - prev.x) * t;
+                    const y = prev.y + (m.y - prev.y) * t;
+                    // the ball's lowest point may sit on a wall top at most where both ends do
+                    expect(height(x, y) - Math.max(m.z, prev.z)).toBeLessThan(0.3);
+                }
+            }
+            prev = m;
+        }
+        // the walls are followed at constant Z: in the pockets, feed moves going down a wall
+        // (a big Z change over a short distance) are none
+        prev = moves[0];
+        for (const m of moves.slice(1)) {
+            if (m.type === "feed" && prev.type === "feed") {
+                const run = Math.hypot(m.x - prev.x, m.y - prev.y);
+                expect(Math.abs(m.z - prev.z)).toBeLessThan(run * Math.tan((45 * Math.PI) / 180) + 0.3);
+            }
+            prev = m;
+        }
+        // the pocket floors are reached
+        expect(Math.min(...moves.map((m) => m.z))).toBeCloseTo(-8, 1);
+    });
+
+    test("roughing two cavities: one is taken all the way down before the other", () => {
+        const rects: [number, number, number, number, number][] = [
+            [0, 0, 60, 10, 0],
+            [0, 30, 60, 40, 0],
+            [0, 10, 10, 30, 0],
+            [25, 10, 35, 30, 0],
+            [50, 10, 60, 30, 0],
+            [10, 10, 25, 30, -8],
+            [35, 10, 50, 30, -8],
+        ];
+        const position: number[] = [];
+        const index: number[] = [];
+        for (const [x0, y0, x1, y1, z] of rects) {
+            const b = position.length / 3;
+            position.push(x0, y0, z, x1, y0, z, x1, y1, z, x0, y1, z);
+            index.push(b, b + 1, b + 2, b, b + 2, b + 3);
+        }
+        const block = { minX: 0, minY: 0, width: 60, height: 40, top: 0, bottom: -12 };
+        const g = heightField({ position, index }, block);
+        // a cutter that fits each pocket, but no deeper than the floors (8 mm)
+        const passes = rough3d(
+            g,
+            tipHeights(g, { ...flat, diameter: 4 }, 0),
+            { ...flat, diameter: 4 },
+            { stepDown: 2, stepOver: 1.5, maxDepth: 8, climb: true },
+            block,
+        );
+        // area by area: each one all the way down (−2, −4, −6, −8) before the next; the two
+        // pockets and the strips round the block (the cutter running off its edge) each so
+        const zs = passes.map((p) => p.z);
+        for (let i = 0; i < zs.length; i += 4) expect(zs.slice(i, i + 4)).toEqual([-2, -4, -6, -8]);
+        const inPockets = passes.filter((p) => p.rounds[0][0].every((q) => q.y > 9 && q.y < 31));
+        expect(inPockets.length).toBe(8);
     });
 });

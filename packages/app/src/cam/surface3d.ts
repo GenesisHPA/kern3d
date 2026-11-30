@@ -3,7 +3,7 @@
 
 import ClipperLib from "clipper-lib";
 import type { CamTool } from "./camTools";
-import { offsetRegion, oriented, type Pt } from "./offset";
+import { offsetRegion, oriented, type Pt, ringArea } from "./offset";
 
 /**
  * 3D milling on a height field: the part (a body's triangles, in the job's coordinates) seen from
@@ -206,10 +206,43 @@ function levelsDown(top: number, bottom: number, step: number): number[] {
     return Array.from({ length: n }, (_, i) => top - (span * (i + 1)) / n);
 }
 
+/** One connected area: its outer ring and the holes in it. */
+function components(rings: Pt[][]): Pt[][][] {
+    const outers = rings.filter((r) => ringArea(r) > 0);
+    const holes = rings.filter((r) => ringArea(r) <= 0);
+    const out = outers.map((o) => [o]);
+    for (const h of holes) {
+        const owner = out.find((c) => inRing(h[0], c[0]));
+        owner?.push(h);
+    }
+    return out;
+}
+
+function inRing(p: Pt, ring: readonly Pt[]): boolean {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const a = ring[i];
+        const b = ring[j];
+        if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x)
+            inside = !inside;
+    }
+    return inside;
+}
+
+/** One pass of 3D roughing: a level of one area, cleared from `from` down to `z` in `rounds`. */
+export interface RoughPass {
+    z: number;
+    from: number;
+    rounds: Pt[][][];
+}
+
 /**
  * 3D roughing: from the top down by `stepDown`, at each level the area where the tip may go that
  * low (the part kept `allowance` away) cleared in rings a step-over apart from the middle out,
  * within the stock (the cutter runs a little past its edge). No deeper than `maxDepth`.
+ * Area by area (cavity by cavity): an area at a level lies in one area of the level above; each
+ * is taken down all its levels before the cutter moves to the next — no hopping over walls
+ * between cavities level after level.
  */
 export function rough3d(
     f: HeightField,
@@ -217,7 +250,7 @@ export function rough3d(
     tool: CamTool,
     o: { stepDown: number; stepOver: number; maxDepth: number; climb: boolean },
     stock: { minX: number; minY: number; width: number; height: number },
-): { z: number; rounds: Pt[][][] }[] {
+): RoughPass[] {
     const lowest = Math.max(f.bottom, f.top - o.maxDepth);
     const r = tool.diameter / 2;
     const box: Pt[][] = [
@@ -228,20 +261,49 @@ export function rough3d(
             { x: stock.minX - r * 0.8, y: stock.minY + stock.height + r * 0.8 },
         ],
     ];
-    const levels: { z: number; rounds: Pt[][][] }[] = [];
+    type Node = { z: number; area: Pt[][]; children: Node[] };
+    const roots: Node[] = [];
+    let above: Node[] = [];
     for (const level of levelsDown(f.top, lowest, o.stepDown)) {
         const free = cellsRegion(f, (k) => tips[k] <= level + 1e-6);
-        const area = intersect(free, box);
+        const here = components(intersect(free, box)).map((area) => ({
+            z: level,
+            area,
+            children: [] as Node[],
+        }));
+        for (const n of here) {
+            // the area above that holds it (deeper is never wider: it lies in one of them) — the
+            // one it overlaps most (an upright wall gives the same outline at both levels, its
+            // points on the parent's edge: a point test would be a coin toss)
+            let parent: Node | undefined;
+            let best = 0;
+            for (const a of above) {
+                const common = intersect(n.area, a.area).reduce((sum, r) => sum + ringArea(r), 0);
+                if (common > best) {
+                    best = common;
+                    parent = a;
+                }
+            }
+            if (parent) parent.children.push(n);
+            else roots.push(n);
+        }
+        above = here;
+    }
+    const passes: RoughPass[] = [];
+    const walk = (n: Node, from: number) => {
         const rounds: Pt[][][] = [];
-        let cur = area;
+        let cur = n.area;
         while (cur.length > 0 && rounds.length < 2000) {
             rounds.push(cur.map((ring) => oriented(ring, o.climb)));
             cur = offsetRegion(cur, -o.stepOver);
         }
         // from the middle out: the first ring the innermost
-        if (rounds.length > 0) levels.push({ z: level, rounds: rounds.reverse() });
-    }
-    return levels;
+        if (rounds.length > 0) passes.push({ z: n.z, from, rounds: rounds.reverse() });
+        // the nearest child first, then on (the cutter stays in the cavity going down)
+        for (const c of n.children) walk(c, n.z);
+    };
+    for (const n of roots) walk(n, f.top);
+    return passes;
 }
 
 function intersect(a: Pt[][], b: Pt[][]): Pt[][] {
@@ -277,75 +339,208 @@ function tipAt(f: HeightField, tips: Float32Array, x: number, y: number): number
     );
 }
 
+/** The slope of the tip's surface at each cell (tangent: rise over run), from its neighbours. */
+function slopes(f: HeightField, tips: Float32Array): Float32Array {
+    const { cols, rows, cell } = f;
+    const out = new Float32Array(cols * rows);
+    for (let r = 0; r < rows; r++)
+        for (let c = 0; c < cols; c++) {
+            const k = r * cols + c;
+            const h = tips[k];
+            let s = 0;
+            // the steepest step to any neighbour (a wall shows as one big step)
+            for (const [dr, dc] of [
+                [0, 1],
+                [0, -1],
+                [1, 0],
+                [-1, 0],
+            ]) {
+                const rr = r + dr;
+                const cc = c + dc;
+                if (rr < 0 || cc < 0 || rr >= rows || cc >= cols) continue;
+                s = Math.max(s, Math.abs(tips[rr * cols + cc] - h) / cell);
+            }
+            out[k] = s;
+        }
+    return out;
+}
+
+/** Cells grouped into connected areas (4-neighbours) where `inside` holds: a label per cell, 0 outside. */
+function label(f: HeightField, inside: (k: number) => boolean): Int32Array {
+    const { cols, rows } = f;
+    const lab = new Int32Array(cols * rows);
+    let next = 0;
+    const stack: number[] = [];
+    for (let k0 = 0; k0 < lab.length; k0++) {
+        if (lab[k0] !== 0 || !inside(k0)) continue;
+        next++;
+        lab[k0] = next;
+        stack.push(k0);
+        while (stack.length > 0) {
+            const k = stack.pop()!;
+            const r = Math.floor(k / cols);
+            const c = k - r * cols;
+            for (const n of [k - 1, k + 1, k - cols, k + cols]) {
+                if (n < 0 || n >= lab.length) continue;
+                if ((n === k - 1 && c === 0) || (n === k + 1 && c === cols - 1)) continue;
+                if (lab[n] !== 0 || !inside(n)) continue;
+                lab[n] = next;
+                stack.push(n);
+            }
+        }
+    }
+    return lab;
+}
+
 /**
- * 3D finishing: rows along X (or Y) a step-over apart over the part (and a cutter radius round
- * it), the tip on the surface — zig-zag, from row to row without lifting. Points where the surface
- * runs straight are left out (within 0.005 mm).
+ * 3D finishing, steep and shallow apart (as CAM does it): where the surface is steeper than
+ * `steepDeg`, the walls are followed at constant Z — waterlines a `stepDown` apart, the cutter
+ * never riding up and down a wall; the shallow rest (slopes, domes, floors) in rows a step-over
+ * apart, area by area (each cavity or plateau on its own) — where a row meets a wall the cutter
+ * lifts and goes on in the next row of the same area, never over the wall. Points on a straight
+ * run are left out (within 0.005 mm).
  */
 export function finish3d(
     f: HeightField,
     tips: Float32Array,
     tool: CamTool,
-    o: { stepOver: number; maxDepth: number; alongY: boolean },
+    o: { stepOver: number; stepDown?: number; maxDepth: number; alongY: boolean; steepDeg?: number },
     safeZ: number,
 ): Move3[] {
     const lowest = Math.max(f.bottom, f.top - o.maxDepth);
-    // the part's box (where it is above the bottom), a radius round it
-    let x0 = Infinity;
-    let y0 = Infinity;
-    let x1 = -Infinity;
-    let y1 = -Infinity;
-    for (let r = 0; r < f.rows; r++)
-        for (let c = 0; c < f.cols; c++)
-            if (f.z[r * f.cols + c] > f.bottom + 1e-6) {
-                const x = f.minX + c * f.cell;
-                const y = f.minY + r * f.cell;
-                x0 = Math.min(x0, x);
-                x1 = Math.max(x1, x);
-                y0 = Math.min(y0, y);
-                y1 = Math.max(y1, y);
-            }
-    if (!Number.isFinite(x0)) return [];
-    const r = tool.diameter / 2;
-    x0 -= r;
-    y0 -= r;
-    x1 += r;
-    y1 += r;
+    const steepTan = Math.tan(((o.steepDeg ?? 40) * Math.PI) / 180);
+    const slope = slopes(f, tips);
+    const { cols, rows, cell } = f;
+    // only where the part is, a cutter radius round it
+    const near = new Uint8Array(cols * rows);
+    const rc = Math.ceil(tool.diameter / 2 / cell) + 1;
+    for (let r = 0; r < rows; r++)
+        for (let c = 0; c < cols; c++)
+            if (f.z[r * cols + c] > f.bottom + 1e-6)
+                for (let dr = -rc; dr <= rc; dr++)
+                    for (let dc = -rc; dc <= rc; dc++) {
+                        const rr = r + dr;
+                        const cc = c + dc;
+                        if (rr >= 0 && cc >= 0 && rr < rows && cc < cols) near[rr * cols + cc] = 1;
+                    }
+    const shallow = (k: number) => near[k] === 1 && slope[k] <= steepTan && tips[k] >= lowest - 1e-6;
+    const cellOf = (x: number, y: number) => {
+        const c = Math.max(0, Math.min(cols - 1, Math.round((x - f.minX) / cell)));
+        const r = Math.max(0, Math.min(rows - 1, Math.round((y - f.minY) / cell)));
+        return r * cols + c;
+    };
+    const z = (x: number, y: number) => Math.min(f.top, Math.max(lowest, tipAt(f, tips, x, y)));
     const moves: Move3[] = [];
-    const along = o.alongY ? [y0, y1] : [x0, x1];
-    const across = o.alongY ? [x0, x1] : [y0, y1];
+    const here = () => moves[moves.length - 1];
+    /** Off the surface, over, down onto the next run's start. */
+    const goTo = (p: Move3) => {
+        const last = here();
+        if (last) moves.push({ type: "rapid", x: last.x, y: last.y, z: safeZ });
+        moves.push({ type: "rapid", x: p.x, y: p.y, z: safeZ });
+        moves.push({ type: "plunge", x: p.x, y: p.y, z: p.z });
+    };
+    /** Next run: within reach (a short step, nothing higher between) at feed, else lifted. */
+    const link = (p: Move3) => {
+        const last = here();
+        if (last && last.type !== "rapid") {
+            const d = Math.hypot(p.x - last.x, p.y - last.y);
+            if (d <= o.stepOver * 2.5 + cell) {
+                const n = Math.max(1, Math.ceil(d / cell));
+                let high = Math.max(last.z, p.z);
+                for (let i = 1; i < n; i++) {
+                    const t = i / n;
+                    high = Math.max(high, z(last.x + (p.x - last.x) * t, last.y + (p.y - last.y) * t));
+                }
+                if (high <= Math.max(last.z, p.z) + 0.05) {
+                    moves.push({ type: "feed", x: p.x, y: p.y, z: p.z });
+                    return;
+                }
+            }
+        }
+        goTo(p);
+    };
+    const minRun = Math.max(1, tool.diameter / 2);
+
+    // ---- shallow: rows, area by area
+    const areas = label(f, shallow);
+    const runsOf = new Map<number, Move3[][]>();
+    const along = o.alongY ? "y" : "x";
+    const lo = { x: f.minX, y: f.minY };
+    const hi = { x: f.minX + (cols - 1) * cell, y: f.minY + (rows - 1) * cell };
     const step = Math.max(0.01, o.stepOver);
-    const sample = Math.max(0.05, f.cell);
-    const rowsN = Math.max(1, Math.ceil((across[1] - across[0]) / step));
+    const across = along === "x" ? "y" : "x";
+    const rowsN = Math.floor((hi[across] - lo[across]) / step);
     for (let i = 0; i <= rowsN; i++) {
-        const a = Math.min(across[1], across[0] + i * step);
-        const n = Math.max(1, Math.ceil((along[1] - along[0]) / sample));
-        const pts: Move3[] = [];
+        const a = lo[across] + i * step;
+        const n = Math.ceil((hi[along] - lo[along]) / cell);
+        let run: Move3[] = [];
+        let runArea = 0;
+        const flush = () => {
+            if (run.length >= 2) {
+                const len = Math.hypot(run[run.length - 1].x - run[0].x, run[run.length - 1].y - run[0].y);
+                if (len >= minRun) {
+                    const list = runsOf.get(runArea) ?? [];
+                    list.push(simplify(run, 0.005));
+                    runsOf.set(runArea, list);
+                }
+            }
+            run = [];
+        };
         for (let j = 0; j <= n; j++) {
-            const t = i % 2 === 0 ? j / n : 1 - j / n;
-            const b = along[0] + (along[1] - along[0]) * t;
-            const x = o.alongY ? a : b;
-            const y = o.alongY ? b : a;
-            const z = Math.min(f.top, Math.max(lowest, tipAt(f, tips, x, y)));
-            pts.push({ type: "feed", x, y, z });
+            const b = lo[along] + j * cell;
+            const x = along === "x" ? b : a;
+            const y = along === "x" ? a : b;
+            const k = cellOf(x, y);
+            const ar = areas[k];
+            if (ar === 0 || ar !== runArea) {
+                flush();
+                runArea = ar;
+            }
+            if (ar !== 0) run.push({ type: "feed", x, y, z: z(x, y) });
         }
-        const kept = simplify(pts, 0.005);
-        if (moves.length === 0) {
-            const s = kept[0];
-            moves.push({ type: "rapid", x: s.x, y: s.y, z: safeZ });
-            moves.push({ type: "plunge", x: s.x, y: s.y, z: s.z });
-        } else {
-            // to the next row: up to the higher of the two ends, across, down
-            const last = moves[moves.length - 1];
-            const s = kept[0];
-            const up = Math.max(last.z, s.z);
-            if (up > last.z + 1e-6) moves.push({ type: "feed", x: last.x, y: last.y, z: up });
-            moves.push({ type: "feed", x: s.x, y: s.y, z: up });
-            if (s.z < up - 1e-6) moves.push({ type: "feed", x: s.x, y: s.y, z: s.z });
-        }
-        moves.push(...kept.slice(1));
+        flush();
     }
-    const last = moves[moves.length - 1];
+    for (const runs of runsOf.values()) {
+        // zig-zag within the area: every other run the other way
+        runs.forEach((r, i) => {
+            const pts = i % 2 === 0 ? r : [...r].reverse();
+            link(pts[0]);
+            for (const p of pts.slice(1)) moves.push(p);
+        });
+    }
+
+    // ---- steep: waterlines, a step down apart, only along the steep stretches
+    const dz = Math.max(0.05, o.stepDown ?? o.stepOver);
+    for (const level of levelsDown(f.top, lowest, dz)) {
+        const rings = cellsRegion(f, (k) => tips[k] <= level + 1e-6);
+        for (const ring of rings) {
+            if (ring.length < 3) continue;
+            const pts = [...ring, ring[0]];
+            let run: Move3[] = [];
+            const flushRun = () => {
+                if (run.length >= 2) {
+                    const len = run.reduce(
+                        (s, p, i) => (i ? s + Math.hypot(p.x - run[i - 1].x, p.y - run[i - 1].y) : 0),
+                        0,
+                    );
+                    if (len >= minRun) {
+                        link(run[0]);
+                        for (const p of run.slice(1)) moves.push(p);
+                    }
+                }
+                run = [];
+            };
+            for (const p of pts) {
+                // the wall next to this point (a cell or two outwards) is steep
+                const k = cellOf(p.x, p.y);
+                const steepHere = near[k] === 1 && slope[k] > steepTan;
+                if (steepHere) run.push({ type: "feed", x: p.x, y: p.y, z: level });
+                else flushRun();
+            }
+            flushRun();
+        }
+    }
+    const last = here();
     if (last) moves.push({ type: "rapid", x: last.x, y: last.y, z: safeZ });
     return moves;
 }
