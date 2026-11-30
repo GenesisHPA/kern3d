@@ -1,0 +1,4 @@
+# Kern3D (deb/rpm): lets the logged-in user open a JCZ (EzCAD) galvo laser board over WebUSB
+# without root. GRBL engravers on /dev/ttyUSB* and /dev/ttyACM* need the user in the
+# "dialout" group instead (sudo usermod -aG dialout $USER, then log in again).
+SUBSYSTEM=="usb", ATTR{idVendor}=="9588", ATTR{idProduct}=="9899", MODE="0660", TAG+="uaccess"
