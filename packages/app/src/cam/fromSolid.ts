@@ -50,6 +50,10 @@ export interface SolidReading {
     edges: SolidEdge[];
     /** Where the curved faces are (troughs, domes — 3D work), seen from above; empty if none. */
     curved: Pt[][];
+    /** Of the curved faces' area, the share sloping less than 30° (gentle: a ball's work). */
+    curvedGentle: number;
+    /** The curved faces' height span, mm. */
+    curvedSpan: number;
 }
 
 export interface SolidEdge {
@@ -128,6 +132,10 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
     let other = 0;
     const edgeFaces: { zTop: number; width: number; angle: number; tris: Pt[][] }[] = [];
     const curvedTris: Pt[][] = [];
+    let curvedArea = 0;
+    let gentleArea = 0;
+    let curvedLo = Infinity;
+    let curvedHi = -Infinity;
     for (const f of mesh.faces) {
         let nz = 0;
         let len = 0;
@@ -138,6 +146,7 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
         let zHi = -Infinity;
         let slopeSum = 0;
         let slopeLo = 90;
+        let faceGentle = 0;
         let slopeHi = 0;
         const tris: Pt[][] = [];
         for (let t = f.start; t + 2 < f.start + f.count; t += 3) {
@@ -170,6 +179,7 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
             zHi = Math.max(zHi, p[a + 2], p[b + 2], p[c + 2]);
             const sl = Math.acos(Math.min(1, Math.abs(n3 / l)));
             slopeSum += sl * l;
+            if (sl < Math.PI / 6) faceGentle += l;
             slopeLo = Math.min(slopeLo, (sl * 180) / Math.PI);
             slopeHi = Math.max(slopeHi, (sl * 180) / Math.PI);
             tris.push([
@@ -201,6 +211,10 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
                 // a curved (or sloped) face of its own: 3D work, just there
                 other++;
                 curvedTris.push(...tris);
+                curvedArea += len;
+                gentleArea += faceGentle;
+                curvedLo = Math.min(curvedLo, zLo);
+                curvedHi = Math.max(curvedHi, zHi);
             }
         } // facing down: the other side's
     }
@@ -303,7 +317,18 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
     }
     edges.sort((a, b) => b.z - a.z);
     const curved = curvedTris.length > 0 ? offsetRegion(offsetRegion(union(curvedTris), 0.05), -0.05) : [];
-    return { min, max, outline: union(outer), holes, levels, other, edges, curved };
+    return {
+        min,
+        max,
+        outline: union(outer),
+        holes,
+        levels,
+        other,
+        edges,
+        curved,
+        curvedGentle: curvedArea > 0 ? gentleArea / curvedArea : 0,
+        curvedSpan: Number.isFinite(curvedLo) ? curvedHi - curvedLo : 0,
+    };
 }
 
 /** Whether a point lies in a ring (even-odd). */
@@ -383,6 +408,13 @@ export function jobFromSolid(
          * the tool's own steps. Undefined — on.
          */
         hsm?: boolean;
+        /**
+         * The curved faces' finishing: step-down with a flat cutter, rows with a ball (after a
+         * semi-finishing in rows with the flat one), or chosen by the part — gentle surfaces
+         * (most under 30°) by the ball (many times faster there, a finer surface), steep ones
+         * in steps. Undefined — steps (the ball's rows still leave places uncut on some parts).
+         */
+        rounds?: "auto" | "steps" | "ball";
     } = {},
 ): MadeJob {
     const face = Math.max(0, opts.face ?? 0.5);
@@ -505,7 +537,49 @@ export function jobFromSolid(
         // taking only the band the roughing left (no ball mill needed)
         // 3 mm is fine enough for steps on rounds (a smaller one only takes much longer)
         const fine = mills.find((t) => t.diameter <= 3) ?? mills.at(-1);
-        if (fine && rougher)
+        const ball = tools.find((t) => t.kind === "ball");
+        // auto: the shorter path — steps: a level every ~0.07 mm over the curved faces' height,
+        // round their outline about twice each; ball: rows 0.3 mm apart over their area, and
+        // waterlines 0.3 mm apart round the steep parts
+        const plan = Math.abs(r.curved.reduce((sum, q) => sum + ringArea(q), 0));
+        const rim = r.curved.reduce((sum, q) => {
+            let l = 0;
+            for (let i = 0; i < q.length; i++)
+                l += Math.hypot(q[(i + 1) % q.length].x - q[i].x, q[(i + 1) % q.length].y - q[i].y);
+            return sum + l;
+        }, 0);
+        const stepsPath = (r.curvedSpan / 0.07) * rim * 2;
+        const ballPath = plan / 0.3 + (r.curvedSpan / 0.3) * rim;
+        const byBall =
+            ball !== undefined &&
+            (opts.rounds === "ball" || (opts.rounds === "auto" && ballPath < stepsPath * 0.8));
+        if (byBall && ball && rougher) {
+            // gentle surfaces: the roughing's stairs off in rows with the flat cutter (0.15 mm
+            // left), then rows with the ball — a fine surface in a fraction of the steps' time
+            finishing.push({
+                ...base,
+                name: "3D получистовая строчками",
+                kind: "finish3d",
+                toolId: rougher.id,
+                depth: thick,
+                allowance: 0.15,
+                ramp: false,
+                stepOver: Math.round(rougher.diameter * 0.35 * 100) / 100,
+                rings: area3d,
+            });
+            finishing.push({
+                ...base,
+                name: "3D чистовая сферической фрезой",
+                kind: "finish3d",
+                toolId: ball.id,
+                depth: thick,
+                allowance: 0,
+                ramp: false,
+                stepOver: Math.round(Math.max(0.1, ball.diameter * 0.1) * 100) / 100,
+                ...light(ball, 1.5),
+                rings: area3d,
+            });
+        } else if (fine && rougher)
             finishing.push({
                 ...base,
                 name: "3D ступенчатая чистовая",
