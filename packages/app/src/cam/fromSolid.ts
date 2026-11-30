@@ -85,6 +85,11 @@ export function union(rings: readonly Pt[][], more: readonly Pt[][] = []): Pt[][
     return boolean(rings, more, ClipperLib.ClipType.ctUnion);
 }
 
+/** Where both `a` and `b` are. */
+function intersect2(a: readonly Pt[][], b: readonly Pt[][]): Pt[][] {
+    return boolean(a, b, ClipperLib.ClipType.ctIntersection);
+}
+
 /** `a` without `b`. */
 export function difference(a: readonly Pt[][], b: readonly Pt[][]): Pt[][] {
     return boolean(a, b, ClipperLib.ClipType.ctDifference);
@@ -432,6 +437,45 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
             ramp: false,
             rings,
         });
+        // rest machining: where the cutter could not get (narrow places, corners between walls)
+        // a smaller one goes — only there (a little over the edge of what the first one cleared)
+        let done = area;
+        let prev = tool;
+        for (const small of mills.filter((t) => t.diameter < prev.diameter)) {
+            const reached = offsetRegion(offsetRegion(done, -prev.diameter / 2), prev.diameter / 2);
+            const rest = difference(done, reached).filter((q) => Math.abs(ringArea(q)) > 0.05);
+            if (rest.length === 0) break;
+            const restArea = intersect2(offsetRegion(rest, small.diameter / 2 + 0.2), area);
+            if (offsetRegion(restArea, -small.diameter / 2 - 0.05).length === 0) {
+                prev = small;
+                continue;
+            }
+            const restRings = move(restArea);
+            roughing.push({
+                ...base,
+                name: `Уровень −${fmt(depth)}: доработка фрезой ⌀${fmt(small.diameter)}`,
+                kind: "pocket",
+                toolId: small.id,
+                depth: Math.max(0.05, depth - ALLOW),
+                startDepth: start,
+                rings: restRings,
+            });
+            finishing.push({
+                ...base,
+                name: `Уровень −${fmt(depth)}: чистовая доработка ⌀${fmt(small.diameter)}`,
+                kind: "pocket",
+                toolId: small.id,
+                depth,
+                startDepth: start,
+                finishPasses: 1,
+                floorAllowance: ALLOW,
+                finishOnly: true,
+                ramp: false,
+                rings: restRings,
+            });
+            done = area;
+            prev = small;
+        }
         above = depth;
     }
     for (const h of windows) {
