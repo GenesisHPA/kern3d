@@ -90,6 +90,11 @@ export interface CamOperation {
      * already cleared starts there, not at the top; undefined or 0 — the top.
      */
     startDepth?: number;
+    /**
+     * Profile / pocket: only the finishing (the floor and the wall passes) — the roughing was an
+     * operation of its own, done earlier with the allowances left.
+     */
+    finishOnly?: boolean;
     /** 3D finishing: the rows run along Y (else along X). */
     alongY?: boolean;
 }
@@ -377,7 +382,7 @@ export function operationMoves(
     const base = region(closedRings(op.rings));
     // finishing: the roughing stops the floor allowance short, the walls are finished after
     const finish = finishing(op, tool);
-    const rough = finish ? levelsFrom(start, op.depth - finish.floor, c.stepDown) : zs;
+    const rough = finish?.only ? [] : finish ? levelsFrom(start, op.depth - finish.floor, c.stepDown) : zs;
     if (op.kind === "profile") {
         const sideOf = (allowance: number) =>
             op.side === "outside" ? radius + allowance : op.side === "inside" ? -(radius + allowance) : 0;
@@ -424,7 +429,9 @@ export function operationMoves(
     // with a floor allowance the floor is cleared once more at full depth (still off the walls)
     const clearing = finish && finish.floor > 0 ? [...rough, -op.depth] : rough;
     clearing.forEach((level, i) => {
-        const from = i === 0 ? -start : clearing[i - 1];
+        // finishing only: the floor taken from where the roughing stopped
+        const first = finish?.only ? -(op.depth - finish.floor) : -start;
+        const from = i === 0 ? first : clearing[i - 1];
         for (const r of ordered) cutRing(path, oriented(r, op.climb), [level], { ramp: op.ramp, from });
     });
     // then the walls (and the islands' walls): light passes at full depth
@@ -469,7 +476,7 @@ function knifeMoves(op: CamOperation, tool: CamTool, h: Heights): MillMove[] {
 export function finishing(
     op: CamOperation,
     tool: CamTool,
-): { floor: number; allowances: number[]; levels: number[] } | undefined {
+): { floor: number; allowances: number[]; levels: number[]; only: boolean } | undefined {
     const n = Math.max(0, Math.min(10, Math.round(op.finishPasses ?? 0)));
     if (n === 0 || (op.kind !== "profile" && op.kind !== "pocket") || op.depth <= 0) return undefined;
     const wall = Math.max(0, op.allowance);
@@ -477,7 +484,12 @@ export function finishing(
     const allowances = Array.from({ length: n }, (_, i) => (wall * (n - 1 - i)) / n);
     if (op.springPass) allowances.push(0);
     const reach = tool.fluteLength > 0 ? tool.fluteLength : op.depth;
-    return { floor, allowances, levels: levelsFrom(op.startDepth ?? 0, op.depth, reach) };
+    return {
+        floor,
+        allowances,
+        levels: levelsFrom(op.startDepth ?? 0, op.depth, reach),
+        only: op.finishOnly === true,
+    };
 }
 
 /** Whether a ring of an offset result is a hole (inside another ring of it). */

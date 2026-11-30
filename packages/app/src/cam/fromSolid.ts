@@ -194,11 +194,19 @@ export interface MadeJob {
 }
 
 /**
- * The operations for a part read from a solid: a pocket per level (from the level above, the
- * open sides let out past the part's edge), the holes through — drilled where a drill of their
- * size exists, else cut round inside — and the outline cut out with tabs. The stock is the
- * part's box with a margin round it, its top the part's top (Z 0), the part's corner at
- * (margin, margin).
+ * The operations for a part read from a solid, in the order machining is done (the shop's
+ * rules: all the roughing before any finishing; holes spotted, then drilled, then bored; the
+ * finishing after it all; the part cut free of the stock last; within a stage, one tool's work
+ * together — fewer changes):
+ *  1. roughing — a pocket per level (from the level above, the open sides let out past the
+ *     part's edge) leaving 0.2 mm on walls and floor, or the 3D roughing; windows roughed;
+ *  2. holes — spotted (a V-bit), drilled where a drill of their size exists, round ones bored in
+ *     a helix;
+ *  3. finishing — each level's floor and walls (from where its roughing stopped), the windows'
+ *     walls, or the 3D finishing;
+ *  4. the outline cut out with tabs (it finishes its own wall).
+ * The stock is the part's box with a margin round it, its top the part's top (Z 0), the part's
+ * corner at (margin, margin).
  */
 export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin = 8): MadeJob {
     const shift: [number, number, number] = [margin - r.min[0], margin - r.min[1], -r.max[2]];
@@ -209,91 +217,42 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
         .filter((t) => t.kind === "flat" && t.diameter > 0)
         .sort((a, b) => b.diameter - a.diameter);
     const drills = tools.filter((t) => t.kind === "drill");
+    const spotter = tools.find((t) => t.kind === "vbit" || t.kind === "chamfer");
     const notes: MadeJob["notes"] = [];
     if (r.other > 0) notes.push("sloped");
     // the largest flat mill that fits the area (some of it left for its centre)
     const millFor = (region: Pt[][]) =>
         mills.find((t) => offsetRegion(region, -t.diameter / 2 - 0.05).length > 0) ?? undefined;
+    const ALLOW = 0.2;
     const base = {
         side: "outside" as const,
         climb: true,
         ramp: true,
-        allowance: 0.2,
+        allowance: ALLOW,
         tabs: { count: 0, width: 6, height: 1.5 },
         peck: 0,
         points: [] as Pt[],
-        finishPasses: 1,
+        finishPasses: 0,
     };
-    const ops: Omit<CamOperation, "id">[] = [];
-    const drilled: Pt[][] = [];
+    type Op = Omit<CamOperation, "id">;
+    const roughing: Op[] = [];
+    const holes: Op[] = [];
+    const finishing: Op[] = [];
+
+    // the holes: drilled (a drill of their size), bored in a helix (round, a cutter fits), or
+    // cut round inside (the rest)
     const drillOps = new Map<string, Pt[]>();
+    const helixOps = new Map<string, { tool: CamTool; d: number; points: Pt[] }>();
+    const windows: Pt[][] = [];
     for (const h of r.holes) {
         const c = circleOf(h);
         const drill = c && drills.find((t) => Math.abs(t.diameter - c.d) <= 0.05);
         if (c && drill) {
-            drilled.push(h);
             const list = drillOps.get(drill.id) ?? [];
             list.push({ x: c.x + shift[0], y: c.y + shift[1] });
             drillOps.set(drill.id, list);
+            continue;
         }
-    }
-    // the other holes are cleared with the pockets (from the top down to the lowest level)
-    const openHoles = r.holes.filter((h) => !drilled.includes(h));
-    let above = 0;
-    // slopes or curves: the whole top is milled in 3D (roughing, then finishing in rows)
-    const threeD = r.other > 0;
-    if (threeD) {
-        const rougher = mills.find((t) => t.diameter <= 6) ?? mills[0];
-        const ball = tools.find((t) => t.kind === "ball") ?? mills.at(-1);
-        if (rougher)
-            ops.push({
-                ...base,
-                name: "3D черновая",
-                kind: "rough3d",
-                toolId: rougher.id,
-                depth: thick,
-                allowance: 0.3,
-                finishPasses: 0,
-                rings: [],
-            });
-        if (ball)
-            ops.push({
-                ...base,
-                name: "3D чистовая",
-                kind: "finish3d",
-                toolId: ball.id,
-                depth: thick,
-                allowance: 0,
-                ramp: false,
-                finishPasses: 0,
-                rings: [],
-            });
-    }
-    for (const level of threeD ? [] : r.levels) {
-        const depth = r.max[2] - level.z;
-        let area = union(level.region, openHoles);
-        // an open step: let it out past the part's edge, so the tool runs off the side
-        const tool = millFor(area) ?? mills[0];
-        if (!tool) break;
-        area = union(area, difference(offsetRegion(area, tool.diameter * 1.2), r.outline));
-        if (!millFor(area)) notes.push("tooSmall");
-        ops.push({
-            ...base,
-            name: `Уровень −${fmt(depth)}`,
-            kind: "pocket",
-            toolId: tool.id,
-            depth,
-            startDepth: above > 0 ? above : undefined,
-            floorAllowance: 0.2,
-            rings: move(area),
-        });
-        above = depth;
-    }
-    // round holes: bored in a helix (a cutter of 30–80 % of the hole, the largest that fits)
-    // from the level they open at; the others cut round inside
-    const helixOps = new Map<string, { tool: CamTool; d: number; points: Pt[] }>();
-    for (const h of openHoles) {
-        const c = circleOf(h);
         const borer = c && mills.find((t) => t.diameter <= c.d * 0.8 && t.diameter >= c.d * 0.3);
         if (c && borer) {
             const key = `${borer.id}|${c.d.toFixed(2)}`;
@@ -302,24 +261,137 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
             helixOps.set(key, e);
             continue;
         }
+        windows.push(h);
+    }
+
+    // 1. roughing (and, per level, its finishing kept for stage 3)
+    const threeD = r.other > 0;
+    if (threeD) {
+        const rougher = mills.find((t) => t.diameter <= 6) ?? mills[0];
+        const ball = tools.find((t) => t.kind === "ball") ?? mills.at(-1);
+        if (rougher)
+            roughing.push({
+                ...base,
+                name: "3D черновая",
+                kind: "rough3d",
+                toolId: rougher.id,
+                depth: thick,
+                allowance: 0.3,
+                rings: [],
+            });
+        if (ball)
+            finishing.push({
+                ...base,
+                name: "3D чистовая",
+                kind: "finish3d",
+                toolId: ball.id,
+                depth: thick,
+                allowance: 0,
+                ramp: false,
+                rings: [],
+            });
+    }
+    let above = 0;
+    for (const level of threeD ? [] : r.levels) {
+        const depth = r.max[2] - level.z;
+        let area = union(level.region, windows);
+        const tool = millFor(area) ?? mills[0];
+        if (!tool) break;
+        // an open step: let it out past the part's edge, so the tool runs off the side
+        area = union(area, difference(offsetRegion(area, tool.diameter * 1.2), r.outline));
+        if (!millFor(area)) notes.push("tooSmall");
+        const rings = move(area);
+        const start = above > 0 ? above : undefined;
+        roughing.push({
+            ...base,
+            name: `Уровень −${fmt(depth)}: черновая`,
+            kind: "pocket",
+            toolId: tool.id,
+            // short of the floor by its allowance, the walls by theirs
+            depth: Math.max(0.05, depth - ALLOW),
+            startDepth: start,
+            rings,
+        });
+        finishing.push({
+            ...base,
+            name: `Уровень −${fmt(depth)}: чистовая`,
+            kind: "pocket",
+            toolId: tool.id,
+            depth,
+            startDepth: start,
+            finishPasses: 1,
+            floorAllowance: ALLOW,
+            finishOnly: true,
+            ramp: false,
+            rings,
+        });
+        above = depth;
+    }
+    for (const h of windows) {
         const tool = millFor([h]);
         if (!tool) {
             notes.push("tooSmall");
             continue;
         }
-        ops.push({
+        const c = circleOf(h);
+        const name = c ? `Отверстие ⌀${fmt(c.d)}` : "Окно насквозь";
+        // from the top: one narrower than the pockets' cutter was not cleared with them
+        roughing.push({
             ...base,
-            name: c ? `Отверстие ⌀${fmt(c.d)}` : "Окно насквозь",
+            name: `${name}: черновая`,
             kind: "profile",
             side: "inside",
             toolId: tool.id,
-            // from the top: a hole narrower than the pockets' cutter was not cleared with them
             depth: thick + 0.3,
             rings: move([h]),
         });
+        finishing.push({
+            ...base,
+            name: `${name}: чистовая`,
+            kind: "profile",
+            side: "inside",
+            toolId: tool.id,
+            depth: thick + 0.3,
+            finishPasses: 1,
+            finishOnly: true,
+            ramp: false,
+            rings: move([h]),
+        });
+    }
+
+    // 2. holes: spot, drill, bore
+    const spotPoints = [...drillOps.values()].flat();
+    if (spotter && spotPoints.length > 0) {
+        const half = ((spotter.angle > 0 ? spotter.angle : 90) * Math.PI) / 360;
+        const largest = Math.max(
+            ...[...drillOps.keys()].map((id) => tools.find((t) => t.id === id)!.diameter),
+        );
+        holes.push({
+            ...base,
+            name: `Центровка × ${spotPoints.length}`,
+            kind: "drill",
+            toolId: spotter.id,
+            // a cone as wide as the largest of the holes, at most 1.5 mm deep
+            depth: Math.min(1.5, largest / 2 / Math.tan(half)),
+            rings: [],
+            points: spotPoints,
+        });
+    }
+    for (const [toolId, points] of drillOps) {
+        const d = tools.find((t) => t.id === toolId)!;
+        holes.push({
+            ...base,
+            name: `Сверление ⌀${fmt(d.diameter)} × ${points.length}`,
+            kind: "drill",
+            toolId,
+            depth: thick + 0.5,
+            peck: d.diameter,
+            rings: [],
+            points,
+        });
     }
     for (const e of helixOps.values())
-        ops.push({
+        holes.push({
             ...base,
             name: `Отверстие ⌀${fmt(e.d)} по спирали × ${e.points.length}`,
             kind: "helix",
@@ -328,44 +400,43 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
             holeDiameter: e.d,
             // a gentle helix: a quarter of the cutter's diameter per turn
             stepDown: Math.max(0.2, e.tool.diameter / 4),
-            finishPasses: 0,
             rings: [],
             points: e.points,
         });
-    for (const [toolId, points] of drillOps) {
-        const d = tools.find((t) => t.id === toolId)!;
-        ops.push({
-            ...base,
-            name: `Сверление ⌀${fmt(d.diameter)} × ${points.length}`,
-            kind: "drill",
-            toolId,
-            depth: thick + 0.5,
-            peck: d.diameter,
-            finishPasses: 0,
-            rings: [],
-            points,
-        });
-    }
+
+    // 4. cut free last: rough and finish its own wall, tabs holding the part
     const cutter = mills.find((t) => t.diameter <= 6) ?? mills[0];
-    if (cutter)
-        ops.push({
-            ...base,
-            name: "Вырезать по контуру",
-            kind: "profile",
-            side: "outside",
-            toolId: cutter.id,
-            depth: thick + 0.3,
-            tabs: { count: 4, width: 6, height: Math.min(1.5, thick / 3) },
-            rings: move(r.outline),
-        });
+    const cut: Op[] = cutter
+        ? [
+              {
+                  ...base,
+                  name: "Вырезать по контуру",
+                  kind: "profile",
+                  side: "outside",
+                  toolId: cutter.id,
+                  depth: thick + 0.3,
+                  finishPasses: 1,
+                  tabs: { count: 4, width: 6, height: Math.min(1.5, thick / 3) },
+                  rings: move(r.outline),
+              },
+          ]
+        : [];
     const w = r.max[0] - r.min[0] + 2 * margin;
     const hgt = r.max[1] - r.min[1] + 2 * margin;
     return {
         shift,
         stock: { minX: 0, minY: 0, width: w, height: hgt, top: 0, bottom: -thick },
-        operations: ops,
+        // roughing in its own order: each level starts where the one above it ended
+        operations: [...roughing, ...holes, ...byTool(finishing), ...cut],
         notes: [...new Set(notes)],
     };
+}
+
+/** One tool's operations together (in the order its first one came), the order within kept. */
+function byTool<T extends { toolId: string }>(ops: T[]): T[] {
+    const order: string[] = [];
+    for (const o of ops) if (!order.includes(o.toolId)) order.push(o.toolId);
+    return order.flatMap((id) => ops.filter((o) => o.toolId === id));
 }
 
 const fmt = (v: number) => String(Math.round(v * 100) / 100).replace(".", ",");

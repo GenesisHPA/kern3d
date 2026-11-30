@@ -55,25 +55,38 @@ describe("a part read from a solid", () => {
         expect(r.other).toBe(0);
     });
 
-    test("the job: a pocket per level from the one above, the outline cut out", () => {
+    test("the job in the shop's order: all roughing, then finishing, the outline cut out last", () => {
         const tools = defaultTools();
         const j = jobFromSolid(readSolid(plate)!, tools);
         expect(j.stock.bottom).toBe(-10);
-        const [p1, p2, cut] = j.operations;
-        expect(p1.kind).toBe("pocket");
-        expect(p1.depth).toBeCloseTo(4, 6);
-        expect(p1.startDepth).toBeUndefined();
-        expect(p2.depth).toBeCloseTo(7, 6);
-        expect(p2.startDepth).toBeCloseTo(4, 6);
-        expect(cut.kind).toBe("profile");
+        const ops = j.operations;
+        expect(ops.map((o) => `${o.kind}${o.finishOnly ? "+f" : ""}`)).toEqual([
+            "pocket",
+            "pocket",
+            "pocket+f",
+            "pocket+f",
+            "profile",
+        ]);
+        const [r1, r2, f1, f2, cut] = ops;
+        // the roughing stops 0.2 short of each floor; the deeper level starts where the first ended
+        expect(r1.depth).toBeCloseTo(3.8, 6);
+        expect(r1.startDepth).toBeUndefined();
+        expect(r2.depth).toBeCloseTo(6.8, 6);
+        expect(r2.startDepth).toBeCloseTo(4, 6);
+        expect(f1.depth).toBeCloseTo(4, 6);
+        expect(f2.depth).toBeCloseTo(7, 6);
         expect(cut.side).toBe("outside");
         expect(cut.depth).toBeCloseTo(10.3, 6);
-        // the second pocket cuts nothing above −4: it starts where the first one ended
-        const tool = tools.find((t) => t.id === p2.toolId)!;
-        const moves = operationMoves({ ...p2, id: "x" }, tool, { safeZ: 5, clearance: 1 });
-        const cutting = moves.filter((m) => m.type !== "rapid");
+        // the second roughing cuts nothing above −4: it starts where the first one ended
+        const tool = tools.find((t) => t.id === r2.toolId)!;
+        const h = { safeZ: 5, clearance: 1 };
+        const cutting = operationMoves({ ...r2, id: "x" }, tool, h).filter((m) => m.type !== "rapid");
         expect(Math.max(...cutting.map((m) => m.z))).toBeLessThanOrEqual(-4 + 1e-6);
-        expect(Math.min(...cutting.map((m) => m.z))).toBeCloseTo(-7, 6);
+        expect(Math.min(...cutting.map((m) => m.z))).toBeCloseTo(-6.8, 6);
+        // the finishing only finishes: nothing above the roughing's floor but the wall passes
+        const fin = operationMoves({ ...f2, id: "y" }, tool, h).filter((m) => m.type !== "rapid");
+        expect(Math.min(...fin.map((m) => m.z))).toBeCloseTo(-7, 6);
+        expect(fin.length).toBeLessThan(cutting.length);
     });
 
     test("a circle is known with its size", () => {

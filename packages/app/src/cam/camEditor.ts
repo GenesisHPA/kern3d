@@ -916,6 +916,10 @@ export class MillEditor {
                     "mill.springPass",
                     checkbox(op.springPass === true, (v) => edit(() => (op.springPass = v || undefined))),
                 ),
+                row(
+                    "mill.finishOnly",
+                    checkbox(op.finishOnly === true, (v) => edit(() => (op.finishOnly = v || undefined))),
+                ),
             );
         if (op.kind === "profile" && !knife)
             rows.push(
