@@ -429,7 +429,19 @@ export class StationUi {
             }
             this.stock3d.togglePreview();
         };
-        return h("div", { class: "viewSwitch" }, toggle, stock, preview);
+        const layer = h(
+            "button",
+            { class: "viewBtn previewBtn" },
+            this.stock3d.layerOnly ? "≡ Слой" : "≡ Все",
+        );
+        layer.onclick = () => {
+            this.stock3d.setLayerOnly(!this.stock3d.layerOnly);
+            layer.textContent = this.stock3d.layerOnly ? "≡ Слой" : "≡ Все";
+            this.toast(
+                this.stock3d.layerOnly ? "Траектория: только текущий слой" : "Траектория: вся оставшаяся",
+            );
+        };
+        return h("div", { class: "viewSwitch" }, toggle, stock, preview, layer);
     }
 
     /** The stock's size, by ± buttons (no keyboard on the station), and where its work zero is. */

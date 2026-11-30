@@ -53,6 +53,27 @@ export class Stock3D {
      * height. Per piece: its segment, ends (x y z ×2), whether a rapid, colour (×2).
      */
     private pieces?: { seg: Int32Array; ends: Float32Array; rapid: Uint8Array; col: Float32Array };
+    private pieceCol?: Float32Array;
+    /**
+     * Only the layer being cut (the path at the tool's height, ±0.6 mm) — all the levels drawn
+     * at once merge into one; or the whole path still to go. Kept on the station.
+     */
+    layerOnly = (() => {
+        try {
+            return localStorage.getItem("kern3d.station.pathAll") !== "1";
+        } catch {
+            return true;
+        }
+    })();
+
+    setLayerOnly(on: boolean) {
+        this.layerOnly = on;
+        try {
+            localStorage.setItem("kern3d.station.pathAll", on ? "0" : "1");
+        } catch {}
+        this.drawnFrom = -1;
+        this.heightsMoved = true;
+    }
     private piecePos?: Float32Array;
     private heightsMoved = false;
     /** The first segment drawn now, and the one to draw from at the next update. */
@@ -280,6 +301,7 @@ export class Stock3D {
             col: Float32Array.from(cols),
         };
         this.piecePos = new Float32Array(ends.length);
+        this.pieceCol = new Float32Array(cols.length);
         const fat = this.fat!;
         // on the surface: hidden behind the stock where it really is behind it
         this.lineMat = new fat.LineMaterial({
@@ -417,13 +439,30 @@ export class Stock3D {
             if (pc.seg[mid] < from) lo = mid + 1;
             else hi = mid;
         }
-        const count = pc.seg.length - lo;
-        l.visible = count > 0;
-        if (count > 0) {
+        // the layer: the height of the cut the tool is on (or comes to next)
+        const segs = this.path?.segments ?? [];
+        let layer = Number.NaN;
+        for (let i = from; i < segs.length; i++)
+            if (!segs[i].rapid) {
+                layer = Math.min(segs[i].from[2], segs[i].to[2]);
+                break;
+            }
+        const inLayer = (i: number) => {
+            if (!this.layerOnly || Number.isNaN(layer)) return true;
+            if (pc.rapid[i]) return false;
+            const s = segs[pc.seg[i]];
+            return Math.abs(Math.min(s.from[2], s.to[2]) - layer) <= 0.6;
+        };
+        const cols = this.pieceCol!;
+        let count = 0;
+        {
             const lift = 0.05;
             for (let i = lo; i < pc.seg.length; i++) {
+                if (!inLayer(i)) continue;
                 const k = i * 6;
-                const o = (i - lo) * 6;
+                const o = count * 6;
+                for (let j = 0; j < 6; j++) cols[o + j] = pc.col[k + j];
+                count++;
                 if (pc.rapid[i]) {
                     for (let j = 0; j < 6; j++) out[o + j] = pc.ends[k + j];
                     continue;
@@ -435,10 +474,13 @@ export class Stock3D {
                 out[o + 4] = pc.ends[k + 4];
                 out[o + 5] = sim.heightAt(pc.ends[k + 3], pc.ends[k + 4]) + lift;
             }
+        }
+        l.visible = count > 0;
+        if (count > 0) {
             l.geometry.dispose();
             const g = new this.fat!.LineSegmentsGeometry();
             g.setPositions(out.subarray(0, count * 6));
-            g.setColors(pc.col.subarray(lo * 6));
+            g.setColors(cols.subarray(0, count * 6));
             l.geometry = g;
         }
         this.dirty = true;
