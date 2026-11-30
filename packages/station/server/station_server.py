@@ -32,6 +32,7 @@ user (a polkit rule lets that user change the network).
                               Kern3D («Отправить на станок»); nothing else is reachable there
     GET  /api/files           the places to open G-code from (the G-code folder, USB sticks)
     GET  /api/files?path=…    a folder there: subfolders and G-code files (name, size, date)
+    POST /api/files/delete    {"path"}: a G-code file there deleted → {"ok"}
     GET  /api/files/read?path=…  one G-code file's text
     GET  /api/display         {"rotate": 0|90|180|270}
     POST /api/display         {"rotate": ...}: saved, the kiosk restarts turned
@@ -481,6 +482,22 @@ def files_list(path):
     return {"path": real, "root": root["name"], "rootPath": base, "parent": parent, "dirs": dirs, "files": files}
 
 
+def file_delete(path):
+    """A G-code file in the G-code folder or on a stick deleted (nothing else: no folders)."""
+    real, _ = _inside_roots(path)
+    if real is None or not os.path.isfile(real) or not real.lower().endswith(GCODE_EXT):
+        return False
+    try:
+        os.remove(real)
+    except OSError:
+        return False
+    try:
+        os.sync()  # a USB stick may be pulled out right after
+    except AttributeError:
+        pass
+    return True
+
+
 def file_read(path):
     real, _ = _inside_roots(path)
     if real is None or not os.path.isfile(real) or not real.lower().endswith(GCODE_EXT):
@@ -724,6 +741,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.reply(400, {"error": "bad json"})
         if self.path == "/api/jobs":
             return self.reply(200, {"id": job_add(req)})
+        if self.path == "/api/files/delete":
+            return self.reply(200, {"ok": file_delete(str(req.get("path", "")))})
         if self.path == "/api/time":
             errors = set_time(req)
             return self.reply(200, {"ok": not errors, "error": "; ".join(errors), **time_status()})

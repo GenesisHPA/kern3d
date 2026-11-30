@@ -24,6 +24,8 @@ export interface FilesApi {
     roots(): Promise<FileRoot[]>;
     list(path: string): Promise<FileListing>;
     read(path: string): Promise<string>;
+    /** Deletes a G-code file; resolves false when it could not. */
+    remove(path: string): Promise<boolean>;
 }
 
 export function serverFiles(): FilesApi {
@@ -40,6 +42,14 @@ export function serverFiles(): FilesApi {
             if (!r.ok)
                 throw new Error(r.status === 404 ? "файл не найден или не G-code" : `HTTP ${r.status}`);
             return r.text();
+        },
+        remove: async (path) => {
+            const r = await fetch("/api/files/delete", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ path }),
+            });
+            return r.ok && ((await r.json()) as { ok: boolean }).ok;
         },
     };
 }
@@ -76,6 +86,13 @@ export function demoFiles(): FilesApi {
             return l;
         },
         read: async () => prog,
+        remove: async (path) => {
+            const i = path.lastIndexOf("/");
+            const l = tree[path.slice(0, i)];
+            if (!l) return false;
+            l.files = l.files.filter((f) => f.name !== path.slice(i + 1));
+            return true;
+        },
     };
 }
 
@@ -110,6 +127,11 @@ export class FilePicker {
     private readonly where = h("div", "fpWhere");
     private readonly roots = h("div", "fpRoots");
     private readonly openBtn = h("button", "primary", "Открыть");
+    /** «Удалить»: a first press asks («Удалить?» for 4 s), the second deletes — no dialogs on the kiosk. */
+    private readonly deleteBtn = h("button", "danger", "Удалить");
+    private armed?: { name: string; timer: ReturnType<typeof setTimeout> };
+    /** Told of what went well (a file deleted). */
+    onInfo?: (text: string) => void;
     private current?: FileListing;
     private selected?: string;
     private lastTap = { name: "", at: 0 };
@@ -130,6 +152,7 @@ export class FilePicker {
         const cancel = h("button", "", "Отмена");
         cancel.onclick = () => this.close();
         this.openBtn.onclick = () => void this.openSelected();
+        this.deleteBtn.onclick = () => void this.deleteSelected();
         const listWrap = h("div", "fpListWrap");
         listWrap.append(this.list);
         scrollArrows(listWrap, () => this.list);
@@ -141,7 +164,7 @@ export class FilePicker {
             h("div", "fpBtns"),
         );
         this.box.children[2].append(back, this.where, refresh);
-        this.box.children[4].append(this.openBtn, cancel);
+        this.box.children[4].append(this.openBtn, this.deleteBtn, cancel);
         this.box.addEventListener("click", (e) => e.stopPropagation());
         host.append(this.box);
     }
@@ -222,6 +245,36 @@ export class FilePicker {
             rows.push(h("div", "fpEmpty", "Здесь нет папок и файлов G-code (.nc, .ngc, .gcode, .tap, .txt)"));
         this.list.replaceChildren(...rows);
         this.openBtn.disabled = !this.selected;
+        this.deleteBtn.disabled = !this.selected;
+        if (this.armed && this.armed.name !== this.selected) this.disarm();
+    }
+
+    private disarm() {
+        if (this.armed) clearTimeout(this.armed.timer);
+        this.armed = undefined;
+        this.deleteBtn.textContent = "Удалить";
+        this.deleteBtn.classList.remove("armed");
+    }
+
+    private async deleteSelected() {
+        const l = this.current;
+        const name = this.selected;
+        if (!l || !name) return;
+        if (this.armed?.name !== name) {
+            this.disarm();
+            this.deleteBtn.textContent = "Точно удалить?";
+            this.deleteBtn.classList.add("armed");
+            this.armed = { name, timer: setTimeout(() => this.disarm(), 4000) };
+            return;
+        }
+        this.disarm();
+        const ok = await this.api.remove(`${l.path}/${name}`).catch(() => false);
+        if (!ok) {
+            this.onError(`Не удалось удалить «${name}»`);
+            return;
+        }
+        this.onInfo?.(`🗑 Удалён «${name}»`);
+        await this.go(l.path);
     }
 
     private tapFile(name: string) {

@@ -80,6 +80,7 @@ function openFile() {
             },
             (text) => ui.toast(`⚠ ${text}`),
         );
+        picker.onInfo = (text) => ui.toast(text);
     }
     picker.open();
 }
