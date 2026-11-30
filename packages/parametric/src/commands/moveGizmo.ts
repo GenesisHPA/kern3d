@@ -551,6 +551,9 @@ export class MoveGizmoHandler extends PlacementPreviewHandler {
         if (!["-", ".", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].includes(event.key)) return;
         const handle = this.activeHandle;
         if (handle === undefined || handle.kind === "ball") return;
+        // the box opens holding this key and takes the focus at once: left to the browser, the
+        // key would land in it a second time («25» became «225»)
+        event.preventDefault();
         this._last = handle;
         PubSub.default.pub("showInput", event.key, (text: string) => {
             const value = Number(text.replace(",", "."));

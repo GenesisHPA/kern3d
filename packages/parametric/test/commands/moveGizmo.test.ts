@@ -155,6 +155,19 @@ describe("Move/Copy manipulator", () => {
         }
     });
 
+    test("the digit that opens the box is claimed, so the box does not get it a second time", () => {
+        const original = PubSub.default.pub;
+        PubSub.default.pub = (() => {}) as typeof PubSub.default.pub;
+        try {
+            handler.pointerMove(view, createPointerEvent(screenOf(50, 0)));
+            const prevented = rs.fn();
+            handler.keyDown(view, { ...key("2"), preventDefault: prevented } as KeyboardEvent);
+            expect(prevented).toHaveBeenCalledTimes(1);
+        } finally {
+            PubSub.default.pub = original;
+        }
+    });
+
     test("with a picked axis there is one ring, about that axis, and it writes the axis angle", () => {
         placement.axis = new Line({ point: new XYZ({ x: 100, y: 0, z: 0 }), direction: XYZ.unitZ });
         expect(at(onRing(45, 100))).toEqual({ kind: "ring", axis: "picked" });

@@ -434,6 +434,9 @@ export abstract class AxisDragHandler extends PreviewConfirmHandler {
 
     private handleNumericInput(view: IView, event: KeyboardEvent): void {
         if (!["#", "-", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].includes(event.key)) return;
+        // The box opens holding this digit and takes the focus at once, so a key left to the
+        // browser would land in it a second time: «10» typed became «110».
+        event.preventDefault();
 
         PubSub.default.pub("showInput", event.key, (text: string) => {
             if (Number.isNaN(Number(text))) return Result.err("error.input.invalidNumber" as I18nKeys);

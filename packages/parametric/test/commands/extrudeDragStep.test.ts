@@ -618,6 +618,19 @@ describe("ExtrudeDragHandler", () => {
         }
     });
 
+    test("the digit that opens the box is claimed, so it is not typed into the box twice", () => {
+        const handler = new ExtrudeDragHandler(doc, controller, dragData());
+        const pub = rs.spyOn(PubSub.default, "pub").mockImplementation(() => {});
+        try {
+            const prevented = rs.fn();
+            handler.keyDown(dragView(), { key: "1", preventDefault: prevented } as unknown as KeyboardEvent);
+            expect(pub.mock.calls.some((x) => x[0] === "showInput" && x[1] === "1")).toBe(true);
+            expect(prevented).toHaveBeenCalledTimes(1);
+        } finally {
+            pub.mockRestore();
+        }
+    });
+
     test("hovering the arrow toggles its highlight", () => {
         const handler = new ExtrudeDragHandler(doc, controller, dragData());
         const view = createHandlerMockView({
