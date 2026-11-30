@@ -100,6 +100,12 @@ export interface CamOperation {
      * part's height field — down to `depth`, never into the part; `startDepth` is the edge's level.
      */
     onSurface?: boolean;
+    /**
+     * 3D roughing as step-down finishing («ступенчатая»): the levels this cusp apart (mm), each
+     * cutting only the band the roughing left (`band` mm, its step plus allowance).
+     */
+    cusp?: number;
+    band?: number;
     /** 3D finishing: the rows run along Y (else along X). */
     alongY?: boolean;
 }
@@ -365,7 +371,13 @@ export function operationMoves(
             surface,
             tips,
             tool,
-            { stepDown: c.stepDown, stepOver: c.stepOver, maxDepth: op.depth, climb: op.climb },
+            {
+                stepDown: c.stepDown,
+                stepOver: c.stepOver,
+                maxDepth: op.depth,
+                climb: op.climb,
+                terrace: op.cusp !== undefined ? { cusp: op.cusp, band: op.band ?? 2.5 } : undefined,
+            },
             st,
             op.rings.length > 0 ? op.rings : undefined,
         );

@@ -248,12 +248,26 @@ export function rough3d(
     f: HeightField,
     tips: Float32Array,
     tool: CamTool,
-    o: { stepDown: number; stepOver: number; maxDepth: number; climb: boolean },
+    o: {
+        stepDown: number;
+        stepOver: number;
+        maxDepth: number;
+        climb: boolean;
+        /**
+         * Step-down finishing («ступенчатая»): the levels a cusp apart (mm, the step's corner off
+         * the surface) instead of `stepDown`, and at each only the band the roughing left — where
+         * the tip may now go but could not more than `band` higher.
+         */
+        terrace?: { cusp: number; band: number };
+    },
     stock: { minX: number; minY: number; width: number; height: number },
     /** Only here (the curved faces' area, say); the whole stock when undefined. */
     limit?: Pt[][],
 ): RoughPass[] {
     const lowest = Math.max(f.bottom, f.top - o.maxDepth);
+    const levelsAt = o.terrace
+        ? terraceLevels(f, o.terrace.cusp, lowest, limit, Math.max(0.05, o.stepDown))
+        : withFlats(f, levelsDown(f.top, lowest, o.stepDown), lowest, limit, tips);
     const r = tool.diameter / 2;
     const box: Pt[][] = [
         [
@@ -267,8 +281,11 @@ export function rough3d(
     type Node = { z: number; area: Pt[][]; children: Node[] };
     const roots: Node[] = [];
     let above: Node[] = [];
-    for (const level of levelsDown(f.top, lowest, o.stepDown)) {
-        const free = cellsRegion(f, (k) => tips[k] <= level + 1e-6);
+    const band = o.terrace?.band;
+    for (const level of levelsAt) {
+        const free = cellsRegion(f, (k) =>
+            band === undefined ? tips[k] <= level + 1e-6 : tips[k] <= level + 1e-6 && tips[k] > level - band,
+        );
         const here = components(intersect(free, within)).map((area) => ({
             z: level,
             area,
@@ -300,8 +317,10 @@ export function rough3d(
             rounds.push(cur.map((ring) => oriented(ring, o.climb)));
             cur = offsetRegion(cur, -o.stepOver);
         }
-        // from the middle out: the first ring the innermost
-        if (rounds.length > 0) passes.push({ z: n.z, from, rounds: rounds.reverse() });
+        // from the middle out: the first ring the innermost (a band of the step-down finishing
+        // is entered just above its own material, not from the top)
+        const start = band === undefined ? from : Math.min(from, n.z + band);
+        if (rounds.length > 0) passes.push({ z: n.z, from: start, rounds: rounds.reverse() });
         // the nearest child first, then on (the cutter stays in the cavity going down)
         for (const c of n.children) walk(c, n.z);
     };
@@ -598,6 +617,84 @@ export function finish3d(
     const last = here();
     if (last) moves.push({ type: "rapid", x: last.x, y: last.y, z: safeZ });
     return moves;
+}
+
+/**
+ * The roughing's levels with the part's flat areas added (each flat's height plus what the
+ * roughing leaves on it): fixed steps miss a flat between two levels and leave more on it.
+ */
+function withFlats(
+    f: HeightField,
+    levels: number[],
+    lowest: number,
+    limit: Pt[][] | undefined,
+    tips: Float32Array,
+): number[] {
+    const mask = limit ? maskOf(f, limit) : undefined;
+    const partSlope = slopes(f, f.z);
+    const count = new Map<number, number>();
+    for (let k = 0; k < f.z.length; k++) {
+        if (mask && mask[k] === 0) continue;
+        if (f.z[k] <= f.bottom + 1e-6 || partSlope[k] > 0.02) continue;
+        // the tip's height on the flat: the flat plus the allowance the tips were made with
+        const z = Math.round(tips[k] * 50) / 50;
+        count.set(z, (count.get(z) ?? 0) + 1);
+    }
+    const out = [...levels];
+    for (const [z, n] of count)
+        if (n >= 20 && z < f.top - 0.01 && z >= lowest && !out.some((l) => Math.abs(l - z) < 0.05))
+            out.push(z);
+    return out.sort((a, b) => b - a);
+}
+
+/**
+ * Step-down finishing levels: from the top down, each step as big as the cusp lets it be — on a
+ * surface sloping α the step's corner stands `dz·cos α` off it, so where the part is gentle the
+ * steps get fine, where it is steep coarse (up to `maxStep`); the flats get a level of their own
+ * exactly at their height.
+ */
+function terraceLevels(
+    f: HeightField,
+    cusp: number,
+    lowest: number,
+    limit: Pt[][] | undefined,
+    maxStep: number,
+): number[] {
+    const mask = limit ? maskOf(f, limit) : undefined;
+    const partSlope = slopes(f, f.z);
+    const cells: { z: number; cos: number }[] = [];
+    const flats = new Map<number, number>();
+    for (let k = 0; k < f.z.length; k++) {
+        if (mask && mask[k] === 0) continue;
+        if (f.z[k] <= f.bottom + 1e-6) continue;
+        const t = partSlope[k];
+        if (t < 0.09) {
+            const z = Math.round(f.z[k] * 50) / 50;
+            flats.set(z, (flats.get(z) ?? 0) + 1);
+        } else cells.push({ z: f.z[k], cos: 1 / Math.sqrt(1 + t * t) });
+    }
+    cells.sort((a, b) => b.z - a.z);
+    const minStep = Math.max(0.02, cusp);
+    const levels: number[] = [];
+    let z = f.top;
+    let i = 0;
+    while (z > lowest + 1e-6) {
+        while (i < cells.length && cells[i].z >= z) i++;
+        let dz = maxStep;
+        for (;;) {
+            let worst = 0;
+            for (let j = i; j < cells.length && cells[j].z > z - dz; j++)
+                worst = Math.max(worst, cells[j].cos);
+            if (dz * worst <= cusp || dz <= minStep) break;
+            dz = Math.max(minStep, dz * 0.7);
+        }
+        z = Math.max(lowest, z - dz);
+        levels.push(z);
+    }
+    for (const [fz, n] of flats)
+        if (n >= 20 && fz < f.top - 0.01 && fz >= lowest && !levels.some((l) => Math.abs(l - fz) < 0.01))
+            levels.push(fz);
+    return levels.sort((a, b) => b - a);
 }
 
 /** The cells whose centre is inside the rings (even-odd), row by row. */

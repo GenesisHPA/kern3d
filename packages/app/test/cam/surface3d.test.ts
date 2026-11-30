@@ -204,3 +204,22 @@ describe("3D milling on a height field", () => {
         expect(inPockets.length).toBe(8);
     });
 });
+
+describe("step-down finishing", () => {
+    test("on the pyramid's 45° faces the steps keep the cusp: dz·cos 45° ≤ 0.05", () => {
+        const g = heightField({ position, index }, stock);
+        const tips = tipHeights(g, flat, 0);
+        const passes = rough3d(
+            g,
+            tips,
+            flat,
+            { stepDown: 2, stepOver: 2, maxDepth: 10, climb: true, terrace: { cusp: 0.05, band: 2.5 } },
+            stock,
+        );
+        const zs = [...new Set(passes.map((p) => +p.z.toFixed(4)))].sort((a, b) => b - a);
+        for (let i = 1; i < zs.length; i++)
+            expect(zs[i - 1] - zs[i]).toBeLessThanOrEqual(0.05 / Math.cos(Math.PI / 4) + 1e-6);
+        // each band entered just above its own material, not from the top
+        for (const p of passes) expect(p.from - p.z).toBeLessThanOrEqual(2.5 + 1e-6);
+    });
+});

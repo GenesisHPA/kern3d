@@ -400,7 +400,6 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
     const area3d = threeD ? move(offsetRegion(r.curved, 1)) : [];
     if (threeD) {
         const rougher = mills.find((t) => t.diameter <= 6) ?? mills[0];
-        const ball = tools.find((t) => t.kind === "ball") ?? mills.at(-1);
         if (rougher)
             roughing.push({
                 ...base,
@@ -411,15 +410,21 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
                 allowance: 0.3,
                 rings: area3d,
             });
-        if (ball)
+        // rounds done step-down, as a flat mill does them: fine levels a 0.05 mm cusp apart, each
+        // taking only the band the roughing left (no ball mill needed)
+        const fine = mills.at(-1);
+        if (fine && rougher)
             finishing.push({
                 ...base,
-                name: "3D чистовая",
-                kind: "finish3d",
-                toolId: ball.id,
+                name: "3D ступенчатая чистовая",
+                kind: "rough3d",
+                toolId: fine.id,
                 depth: thick,
                 allowance: 0,
                 ramp: false,
+                cusp: 0.05,
+                band: rougher.stepDown + 0.3 + 0.2,
+                stepOver: fine.diameter * 0.4,
                 rings: area3d,
             });
     }

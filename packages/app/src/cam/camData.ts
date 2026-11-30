@@ -79,6 +79,8 @@ export function parseOperation(raw: any): CamOperation | undefined {
         alongY: raw.alongY === true ? true : undefined,
         finishOnly: raw.finishOnly === true ? true : undefined,
         onSurface: raw.onSurface === true ? true : undefined,
+        cusp: opt(raw.cusp),
+        band: opt(raw.band),
         tabs: {
             count: Math.max(0, Math.round(num(raw.tabs?.count, 0))),
             width: num(raw.tabs?.width, 4),
