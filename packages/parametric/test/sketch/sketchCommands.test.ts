@@ -184,7 +184,7 @@ describe("PlanePickHandler", () => {
         // ray hits +X+Z (the quad's display quadrant) on the Y = 0 plane
         const hitZX = () =>
             new Ray({
-                point: new XYZ({ x: 100, y: 100, z: 100 }),
+                point: new XYZ({ x: 40, y: 100, z: 40 }),
                 direction: new XYZ({ x: 0, y: -1, z: 0 }),
             });
         const { handler, view, isCompleted } = setup(hitZX);
@@ -195,7 +195,7 @@ describe("PlanePickHandler", () => {
             kind: "datum",
             plane: Plane.ZX,
             name: "ZX",
-            point: new XYZ(100, 0, 100),
+            point: new XYZ(40, 0, 40),
         });
         expect(isCompleted()).toBe(true);
     });

@@ -4,14 +4,17 @@
 import { type FaceMeshData, MeshGroup, type Plane, type XYZ } from "@chili3d/core";
 import type { DatumPlaneName } from "../planeRef";
 
-/** Side of the datum quad drawn while picking a plane. */
-export const DATUM_SIZE = 150;
+/**
+ * Side of the datum quad drawn while picking a plane — part-sized, so the three quads sit
+ * inside the ~170 mm field a new document opens with (the Home view on an empty scene).
+ */
+export const DATUM_SIZE = 60;
 /**
  * Side of the quad the offset step previews. Larger than the picker's: there it is one of
  * three to tell apart, here it stands for the plane the sketch is about to be drawn on.
  */
-export const DATUM_PREVIEW_SIZE = 300;
-export const DATUM_GAP = 50;
+export const DATUM_PREVIEW_SIZE = 120;
+export const DATUM_GAP = 15;
 /** Neutral: the offset preview has nothing to tell apart. */
 export const DATUM_COLOR = 0x707070;
 
