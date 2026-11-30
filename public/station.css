@@ -1946,3 +1946,51 @@ body {
 .fpBtns button:disabled {
     opacity: 0.4;
 }
+
+/* --- the preview's bar: frame by frame --- */
+.previewBar {
+    position: absolute;
+    left: calc(var(--u) * 1.6);
+    right: calc(var(--u) * 1.6);
+    bottom: calc(var(--u) * 1.6);
+    z-index: 3;
+    display: none;
+    align-items: center;
+    gap: var(--u);
+    padding: calc(var(--u) * 0.8) calc(var(--u) * 1.2);
+    border-radius: calc(var(--u) * 1.4);
+    background: rgba(12, 13, 16, 0.9);
+    border: 1px solid var(--line);
+}
+.screen.view3dOn:not(.mapMode) .previewBar.show {
+    display: flex;
+}
+.screen.view3dOn .previewBar.show ~ .gline {
+    display: none;
+}
+.previewBar button {
+    min-width: calc(var(--u) * 5.5);
+    height: calc(var(--u) * 5);
+    border-radius: calc(var(--u) * 1.1);
+    border: 1px solid var(--line);
+    background: var(--panel2);
+    color: var(--fg);
+    font-size: calc(var(--u) * 2.4);
+}
+.previewBar button.pvPlay {
+    background: var(--grad);
+    border-color: transparent;
+    color: #fff;
+}
+.previewBar input[type="range"] {
+    flex: 1;
+    height: calc(var(--u) * 5);
+    accent-color: var(--acc);
+}
+.previewBar .pvLabel {
+    min-width: calc(var(--u) * 16);
+    text-align: right;
+    font-size: calc(var(--u) * 1.8);
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}

@@ -490,9 +490,78 @@ export class Stock3D {
         return this.preview;
     }
 
+    /** The preview stopped where it is (frame by frame, or dragged on the bar); still shown. */
+    private paused = false;
+
+    /** Where the preview is: the move it is on, of how many; playing or held. Undefined — none. */
+    get previewState(): { index: number; total: number; playing: boolean } | undefined {
+        const sim = this.stock?.sim;
+        const n = this.path?.segments.length ?? 0;
+        if (!sim || n === 0 || (!this.preview && !this.paused && !this.previewShown)) return undefined;
+        return { index: Math.min(sim.progress, n), total: n, playing: this.preview };
+    }
+
+    /** Play / hold the preview (started if there is none). */
+    playPause() {
+        if (this.preview) {
+            this.preview = false;
+            this.paused = true;
+            this.onPreview?.(true);
+            return;
+        }
+        if (this.paused || this.previewShown) {
+            const sim = this.stock?.sim;
+            if (sim?.done) {
+                sim.reset();
+                this.applyHeights(true);
+            }
+            this.paused = false;
+            this.previewShown = false;
+            this.resetAt = 0;
+            this.preview = true;
+            this.lastFrame = performance.now();
+            this.onPreview?.(true);
+            return;
+        }
+        this.togglePreview();
+    }
+
+    /** The preview at move `index` (held there): forward cuts on, back starts the cut over. */
+    seekPreview(index: number) {
+        const sim = this.stock?.sim;
+        const n = this.path?.segments.length ?? 0;
+        if (!sim || n === 0) return;
+        if (!this.preview && !this.paused && !this.previewShown) {
+            // not started yet: set it up held at the start
+            this.togglePreview();
+        }
+        this.preview = false;
+        this.previewShown = false;
+        this.resetAt = 0;
+        this.paused = true;
+        const target = Math.max(0, Math.min(n, Math.round(index)));
+        const back = target < sim.progress;
+        sim.seek(target);
+        if (back) this.applyHeights(true);
+        const tip = sim.tip;
+        this.tool = [tip.x, tip.y, tip.z];
+        this.setDrawn(sim.progress);
+        this.meshAt = 0;
+        this.dirty = true;
+        this.onPreview?.(true);
+    }
+
+    /** A frame on or back: one move (or a few on a long program — about 1/2000 of it). */
+    stepPreview(direction: 1 | -1) {
+        const st = this.previewState;
+        const n = this.path?.segments.length ?? 0;
+        const step = Math.max(1, Math.round(n / 2000));
+        this.seekPreview((st?.index ?? 0) + direction * step);
+    }
+
     /** «Прогон»: the cut from the start by itself, in about half a minute; again — stop. */
     togglePreview() {
-        if (this.preview || this.previewShown) {
+        if (this.preview || this.previewShown || this.paused) {
             this.stopPreview();
             return;
         }
@@ -513,9 +582,10 @@ export class Stock3D {
     /** The preview over (stopped, or a few seconds after its end): the stock fresh again. */
     private stopPreview() {
         this.resetAt = 0;
-        if (!this.preview && !this.previewShown) return;
+        if (!this.preview && !this.previewShown && !this.paused) return;
         this.preview = false;
         this.previewShown = false;
+        this.paused = false;
         const sim = this.stock?.sim;
         if (sim) {
             sim.reset();

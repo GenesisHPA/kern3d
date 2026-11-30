@@ -116,6 +116,7 @@ export class StationUi {
                 { class: "view card" },
                 canvas,
                 this.stock3d.el,
+                this.previewBar(),
                 this.mapCanvas(),
                 this.viewSwitch(),
                 this.trialBar(),
@@ -352,6 +353,52 @@ export class StationUi {
     }
 
     private showMap = false;
+
+    /** The preview's bar: a frame back, play / hold, a frame on, the position (drag to scrub). */
+    private previewBar() {
+        const back = h("button", {}, "⏮");
+        const play = this.ref("pvPlay", h("button", { class: "pvPlay" }, "⏸"));
+        const fwd = h("button", {}, "⏭");
+        const range = this.ref(
+            "pvRange",
+            Object.assign(h("input", {}) as HTMLInputElement, {
+                type: "range",
+                min: "0",
+                max: "1",
+                value: "0",
+            }),
+        ) as HTMLInputElement;
+        const label = this.ref("pvLabel", h("span", { class: "pvLabel" }, ""));
+        back.onclick = () => this.stock3d.stepPreview(-1);
+        fwd.onclick = () => this.stock3d.stepPreview(1);
+        play.onclick = () => this.stock3d.playPause();
+        let pending = 0;
+        // the value taken when it is moved (the screen's refresh would put the thumb back first)
+        range.oninput = () => {
+            const at = Number(range.value);
+            this.scrubbing = true;
+            cancelAnimationFrame(pending);
+            pending = requestAnimationFrame(() => {
+                this.stock3d.seekPreview(at);
+                this.scrubbing = false;
+            });
+        };
+        return this.ref("previewBar", h("div", { class: "previewBar" }, back, play, fwd, range, label));
+    }
+
+    private scrubbing = false;
+
+    private showPreviewBar() {
+        const st = this.stock3d.previewState;
+        const bar = this.el["previewBar"];
+        bar.classList.toggle("show", st !== undefined);
+        if (!st) return;
+        const range = this.el["pvRange"] as HTMLInputElement;
+        range.max = String(st.total);
+        if (!this.scrubbing) range.value = String(st.index);
+        this.el["pvPlay"].textContent = st.playing ? "⏸" : "▶";
+        this.el["pvLabel"].textContent = `кадр ${st.index} / ${st.total}`;
+    }
     private stock3d!: Stock3D;
 
     /** 3D or the flat lines, as chosen in ⚙ Экран (3D only where WebGL works). */
@@ -1098,8 +1145,10 @@ export class StationUi {
             });
         } else {
             this.applyJobView();
-            if (this.root.classList.contains("view3dOn")) this.stock3d.draw();
-            else this.view.draw();
+            if (this.root.classList.contains("view3dOn")) {
+                this.stock3d.draw();
+                this.showPreviewBar();
+            } else this.view.draw();
         }
     }
 }
