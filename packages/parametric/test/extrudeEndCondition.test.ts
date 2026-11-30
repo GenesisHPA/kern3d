@@ -602,7 +602,11 @@ describe("extrude end conditions", () => {
         expect(prismVec(0).z).toBeCloseTo(30, 9);
     });
 
-    test("through-all with reverse measures toward the flipped far side", () => {
+    // A cut sketched on the body's own face, its arrow pointing out of it: the input's box
+    // starts ON the profile plane, so nothing lies ahead along the flipped sweep. It used to
+    // sweep the through-all margin alone (a 0.001 mm prism — the cut left the body as it was);
+    // it now turns toward the input, as an up-to sweep turns toward its target.
+    test("through-all with nothing ahead turns toward the input", () => {
         const body = bodyWith([
             { id: "f1", type: "extrude", sketchId: sketch.id, depth: 10 },
             {
@@ -617,9 +621,25 @@ describe("extrude end conditions", () => {
 
         expect(body.shape.isOk).toBe(true);
         expect(prismVec(0).z).toBe(10);
-        // The input's box starts ON the profile plane, so the flipped far side is only
-        // the through-all margin away.
-        expect(prismVec(1).z).toBeCloseTo(-0.001, 9);
+        expect(prismVec(1).z).toBeCloseTo(10.001, 9);
+    });
+
+    test("through-all from a profile above the input, sweeping away, turns through it", () => {
+        const flat = new SketchNode({
+            document: doc,
+            plane: new Plane({ origin: new XYZ(0, 0, 50), normal: XYZ.unitZ, xvec: XYZ.unitX }),
+            data: SQUARE,
+        });
+        doc.modelManager.addNode(flat);
+        const body = bodyWith([
+            { id: "f1", type: "extrude", sketchId: sketch.id, depth: 10 },
+            { id: "f2", type: "extrude", sketchId: flat.id, depth: 1, endCondition: "throughAll" },
+        ]);
+
+        // the input lies wholly behind the profile at z = 50 (this used to be a rebuild error):
+        // the turned sweep reaches its far side, z = 0
+        expect(body.shape.isOk).toBe(true);
+        expect(prismVec(1).z).toBeCloseTo(-50.001, 9);
     });
 
     test("a second depth still lands opposite the main sweep — the natural side, reversed", () => {

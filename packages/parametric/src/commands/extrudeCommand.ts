@@ -94,6 +94,8 @@ const CUT_TOOL_COLOR = 0xff4d4d;
 
 export const END_CONDITION_BLIND: I18nKeys = "feature.extrude.endCondition.blind";
 const END_CONDITION_THROUGH_ALL: I18nKeys = "feature.extrude.endCondition.throughAll";
+/** A through-all reach no longer than this is the margin alone — nothing lies ahead (see `throughAllAim`). */
+const THROUGH_ALL_TURN_REACH = 2e-3;
 const END_CONDITION_UP_TO_FACE: I18nKeys = "feature.extrude.endCondition.upToFace";
 const END_CONDITION_UP_TO_VERTEX: I18nKeys = "feature.extrude.endCondition.upToVertex";
 
@@ -1189,8 +1191,18 @@ export class ExtrudeFeatureCommand
             () => faces,
             startOffset,
         );
-        if (reach === undefined) return state.dist;
-        return (state.dist < 0 ? -1 : 1) * reach;
+        const side = state.dist < 0 ? -1 : 1;
+        if (reach !== undefined && reach > THROUGH_ALL_TURN_REACH) return side * reach;
+        // Nothing ahead: the feature turns the sweep toward the bodies behind (`throughAllAim`),
+        // so the preview shows that run rather than a sliver over the face it starts on.
+        const behind = this.throughAllReach(
+            state.origin,
+            state.normal.multiply(-sweepSign),
+            () => faces,
+            -startOffset,
+        );
+        if (behind !== undefined && behind > THROUGH_ALL_TURN_REACH) return -side * behind;
+        return reach === undefined ? state.dist : side * reach;
     }
 
     /**

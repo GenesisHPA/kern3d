@@ -153,17 +153,8 @@ function endConditionSweep(
     dir: XYZ,
 ): Result<{ dir: XYZ; depth: number }> {
     switch (plan.condition) {
-        case "throughAll": {
-            const depth = throughAllDepth(
-                plan.context.input!,
-                plan.context.host.worldTransform(),
-                point,
-                dir,
-                plan.sweepStartOffset,
-                I18n.translate("error.command.extrude"),
-            );
-            return depth.isOk ? Result.ok({ dir, depth: depth.value }) : Result.err(depth.error);
-        }
+        case "throughAll":
+            return throughAllAim(plan, point, dir);
         case "upToFace":
         case "upToVertex":
             return plan.target.target.kind === "none"
@@ -172,6 +163,35 @@ function endConditionSweep(
         default:
             return Result.ok({ dir, depth: plan.blindDepth });
     }
+}
+
+/**
+ * The through-all reach along `dir` — or along `-dir` when none of the input lies ahead and
+ * some lies behind: a cut sketched on the body's own top face sweeps out of it along the
+ * face normal, and "through all" of nothing was a margin-thin prism that left the body as it
+ * was (an imprint, no hole). The same rule the up-to conditions follow (`upToAim`): what the
+ * condition names — here, all of the input — is the intent, not the side that missed it. The
+ * start offset's sweep component negates with the flip, as it does there.
+ */
+function throughAllAim(plan: ExtrudePlanState, point: XYZ, dir: XYZ): Result<{ dir: XYZ; depth: number }> {
+    const reach = (d: XYZ, offset: number) =>
+        throughAllDepth(
+            plan.context.input!,
+            plan.context.host.worldTransform(),
+            point,
+            d,
+            offset,
+            I18n.translate("error.command.extrude"),
+        );
+    const forward = reach(dir, plan.sweepStartOffset);
+    if (forward.isOk && forward.value > 2 * THROUGH_ALL_MARGIN)
+        return Result.ok({ dir, depth: forward.value });
+    const back = dir.multiply(-1);
+    const backward = reach(back, -plan.sweepStartOffset);
+    if (backward.isOk && backward.value > 2 * THROUGH_ALL_MARGIN) {
+        return Result.ok({ dir: back, depth: backward.value });
+    }
+    return forward.isOk ? Result.ok({ dir, depth: forward.value }) : Result.err(forward.error);
 }
 
 /**
