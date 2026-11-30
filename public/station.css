@@ -1615,3 +1615,116 @@ body {
     font-weight: 800;
 }
 
+
+/* --- layout tuning for both screens (30.11): narrower side panels, a bigger table view --- */
+/* the G-code strip only when there is code to show — an empty dark box covered the table */
+.gline:empty {
+    display: none;
+}
+/* the top bar never pushes the clock and ⚙ off screen: chips shrink and cut their text */
+.top {
+    min-width: 0;
+}
+.top .chip {
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+/* only the tool and the network chips give way (they carry the longest text) */
+.top .toolChip,
+.top .netChip {
+    min-width: 0;
+    flex-shrink: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.top .clock,
+.top .logo {
+    flex-shrink: 0;
+}
+
+/* portrait (1200×1920): a tighter DRO, the view takes the space */
+.screen:not([data-layout="landscape"]) {
+    grid-template-rows: calc(var(--u) * 5.5) calc(var(--u) * 26) 1fr calc(var(--u) * 23) calc(var(--u) * 40) calc(var(--u) * 11);
+}
+.screen:not([data-layout="landscape"]) .mid {
+    grid-template-columns: 1fr calc(var(--u) * 37);
+}
+.screen:not([data-layout="landscape"]) .dro {
+    padding: calc(var(--u) * 1.4) calc(var(--u) * 2.4);
+}
+.screen:not([data-layout="landscape"]) .axes {
+    gap: calc(var(--u) * 0.4);
+}
+.screen:not([data-layout="landscape"]) .ax .n {
+    font-size: calc(var(--u) * 4);
+}
+.screen:not([data-layout="landscape"]) .ax .v {
+    font-size: calc(var(--u) * 4.4);
+}
+.screen:not([data-layout="landscape"]) .ax .v small {
+    font-size: calc(var(--u) * 1.7);
+}
+.screen:not([data-layout="landscape"]) .zero {
+    height: calc(var(--u) * 4.8);
+}
+
+/* landscape (1920×1080): side columns about a quarter each, the DRO shows all axes */
+.screen[data-layout="landscape"] {
+    grid-template-columns: 24% 1fr 25%;
+    grid-template-rows: calc(var(--u) * 5.5) auto 1fr calc(var(--u) * 10);
+}
+.screen[data-layout="landscape"] .dro {
+    padding: calc(var(--u) * 1.4) calc(var(--u) * 2);
+}
+.screen[data-layout="landscape"] .axes {
+    gap: calc(var(--u) * 0.6);
+}
+.screen[data-layout="landscape"] .ax {
+    grid-template-columns: calc(var(--u) * 4) 1fr calc(var(--u) * 8.5);
+    gap: calc(var(--u) * 1.2);
+}
+.screen[data-layout="landscape"] .ax .n {
+    font-size: calc(var(--u) * 3.4);
+}
+.screen[data-layout="landscape"] .ax .v {
+    font-size: calc(var(--u) * 3.8);
+}
+.screen[data-layout="landscape"] .ax .v small {
+    font-size: calc(var(--u) * 1.5);
+}
+.screen[data-layout="landscape"] .zero {
+    height: calc(var(--u) * 4.4);
+    font-size: calc(var(--u) * 1.9);
+}
+.screen[data-layout="landscape"] .job {
+    grid-template-columns: calc(var(--u) * 11) 1fr;
+    gap: calc(var(--u) * 1.6);
+    padding: calc(var(--u) * 1.6) calc(var(--u) * 2);
+    align-items: start;
+    overflow: auto;
+}
+.screen[data-layout="landscape"] .ring {
+    width: calc(var(--u) * 11);
+    height: calc(var(--u) * 11);
+}
+.screen[data-layout="landscape"] .ring .pct {
+    font-size: calc(var(--u) * 2.8);
+}
+.screen[data-layout="landscape"] .jobinfo .name {
+    font-size: calc(var(--u) * 2.4);
+}
+.screen[data-layout="landscape"] .jobinfo .t {
+    font-size: calc(var(--u) * 1.8);
+    line-height: 1.45;
+}
+.screen[data-layout="landscape"] .jobBtn {
+    height: calc(var(--u) * 4);
+    font-size: calc(var(--u) * 1.6);
+}
+.screen[data-layout="landscape"] .jog {
+    padding: calc(var(--u) * 1.6) calc(var(--u) * 1.8);
+    gap: calc(var(--u) * 1.2);
+}
+.screen[data-layout="landscape"] .k {
+    font-size: calc(var(--u) * 2.8);
+}
