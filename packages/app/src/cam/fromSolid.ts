@@ -376,9 +376,32 @@ export function jobFromSolid(
          * and the cut-out.
          */
         setup?: "single" | "A" | "B";
+        /**
+         * Roughing the high-efficiency way (as the handbooks give it for aluminium): a narrow
+         * step-over (15 % of the cutter), a deep pass (up to the cutter's diameter, within its
+         * flutes), the feed raised for the thinner chip; the first ring in the middle (a slot) in
+         * the tool's own steps. Undefined — on.
+         */
+        hsm?: boolean;
     } = {},
 ): MadeJob {
     const face = Math.max(0, opts.face ?? 0.5);
+    // finishing takes a light cut (0.2–0.3 mm across): the chip thins, the feed is raised to
+    // keep it — ×1.5 on walls and floors, ×1.8 on the step-down finishing's bands
+    const light = (t: CamTool, k: number) => (opts.hsm === false ? {} : { feed: Math.round(t.feed * k) });
+    const fast = (t: CamTool) => {
+        if (opts.hsm === false) return {};
+        const ae = 0.15;
+        // the chip thins with a narrow cut: the feed raised to keep it (D / 2√(ae·(D − ae)))
+        const thin = Math.min(1.5, 1 / (2 * Math.sqrt(ae * (1 - ae))));
+        const reach = t.fluteLength > 0 ? t.fluteLength * 0.9 : t.diameter;
+        return {
+            stepDown:
+                Math.round(Math.max(t.stepDown, Math.min(t.diameter, reach, t.stepDown * 3.3)) * 100) / 100,
+            stepOver: Math.round(Math.max(0.1, t.diameter * ae) * 100) / 100,
+            feed: Math.round(t.feed * thin),
+        };
+    };
     const setup = opts.setup ?? "single";
     // the stock's top: the part's top plus what the facing takes
     const topZ = r.max[2] + face;
@@ -492,6 +515,7 @@ export function jobFromSolid(
                 allowance: 0,
                 ramp: false,
                 cusp: 0.05,
+                ...light(fine, 1.8),
                 band: rougher.stepDown + 0.3 + 0.2,
                 stepOver: fine.diameter * 0.4,
                 rings: area3d,
@@ -520,15 +544,18 @@ export function jobFromSolid(
         });
     }
     let above = face;
-    for (const level of r.levels) {
+    r.levels.forEach((level, li) => {
         const depth = topZ - level.z;
+        // this level's own floor: its area without the deeper levels inside it
+        const deeper = r.levels[li + 1];
+        const floorRings = move(deeper ? difference(level.region, deeper.region) : level.region);
         // the holes opening at this level's floor or deeper: their column above cleared with it
         let area = union(
             level.region,
             r.holes.filter((h) => (openAt.get(h) ?? 0) >= depth - 0.005),
         );
         const tool = millFor(area) ?? mills[0];
-        if (!tool) break;
+        if (!tool) return;
         // an open step: let it out past the part's edge, so the tool runs off the side
         area = union(area, difference(offsetRegion(area, tool.diameter * 1.2), r.outline));
         if (!millFor(area)) notes.push("tooSmall");
@@ -540,6 +567,7 @@ export function jobFromSolid(
             name: `Уровень −${fmt(depth)}: черновая`,
             kind: "pocket",
             toolId: tool.id,
+            ...fast(tool),
             // short of the floor by its allowance, the walls by theirs
             depth: Math.max(0.05, depth - ALLOW),
             startDepth: start,
@@ -555,6 +583,8 @@ export function jobFromSolid(
             finishPasses: 1,
             floorAllowance: ALLOW,
             finishOnly: true,
+            ...light(tool, 1.5),
+            floorRings,
             ramp: false,
             rings,
         });
@@ -569,6 +599,33 @@ export function jobFromSolid(
             const restArea = intersect2(offsetRegion(rest, small.diameter / 2 + 0.2), area);
             if (offsetRegion(restArea, -small.diameter / 2 - 0.05).length === 0) {
                 prev = small;
+                continue;
+            }
+            // a narrow corner left (the usual case): the small cutter along the walls there only —
+            // a pass a little off the wall, then on it, level by level down to the floor (its
+            // roughing and finishing in one, no rings over what the larger cutter already took).
+            // A wide part left (a slot the larger one could not enter): cleared as a pocket.
+            const wide = offsetRegion(rest, -small.diameter * 0.75).length > 0;
+            if (!wide) {
+                const near = offsetRegion(rest, small.diameter / 2 + 0.3);
+                const lines: Pt[][] = [];
+                for (const off of [small.diameter / 2 + small.diameter * 0.45, small.diameter / 2])
+                    for (const ring of offsetRegion(area, -off))
+                        lines.push(...runsInside(densify(ring, 0.4), near));
+                if (lines.length > 0)
+                    roughing.push({
+                        ...base,
+                        name: `Уровень −${fmt(depth)}: углы фрезой ⌀${fmt(small.diameter)}`,
+                        kind: "engrave",
+                        toolId: small.id,
+                        depth,
+                        startDepth: start,
+                        ramp: false,
+                        allowance: 0,
+                        rings: move(lines),
+                    });
+                prev = small;
+                done = area;
                 continue;
             }
             const restRings = move(restArea);
@@ -591,6 +648,8 @@ export function jobFromSolid(
                 finishPasses: 1,
                 floorAllowance: ALLOW,
                 finishOnly: true,
+                ...light(small, 1.5),
+                floorRings,
                 ramp: false,
                 rings: restRings,
             });
@@ -598,7 +657,7 @@ export function jobFromSolid(
             prev = small;
         }
         above = depth;
-    }
+    });
     for (const h of windows) {
         const tool = millFor([h]);
         if (!tool) {
@@ -615,6 +674,7 @@ export function jobFromSolid(
             name: `${name}: черновая`,
             kind: "pocket",
             toolId: tool.id,
+            ...fast(tool),
             depth: thick + 0.3,
             startDepth: at > 0 ? at : undefined,
             rings: move([h]),
@@ -628,6 +688,7 @@ export function jobFromSolid(
             startDepth: at > 0 ? at : undefined,
             finishPasses: 1,
             finishOnly: true,
+            ...light(tool, 1.5),
             ramp: false,
             rings: move([h]),
         });
@@ -690,6 +751,7 @@ export function jobFromSolid(
             holeDiameter: e.d,
             finishPasses: 1,
             finishOnly: true,
+            ...light(e.tool, 1.5),
             rings: [],
             points: e.points,
         });
@@ -848,4 +910,41 @@ function topMap(
             return z[r0 * cols + c0];
         },
     };
+}
+
+/** A ring with no piece longer than `step` (more points on its long edges). */
+function densify(ring: readonly Pt[], step: number): Pt[] {
+    const out: Pt[] = [];
+    for (let i = 0; i < ring.length; i++) {
+        const a = ring[i];
+        const b = ring[(i + 1) % ring.length];
+        const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / step));
+        for (let k = 0; k < n; k++)
+            out.push({ x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n });
+    }
+    return out;
+}
+
+/** The stretches of a closed ring inside a region: open lines (the whole ring closed if all of it). */
+function runsInside(ring: readonly Pt[], within: readonly Pt[][]): Pt[][] {
+    const inside = ring.map((q) => {
+        let k = false;
+        for (const r of within) if (inRingPt(q, r)) k = !k;
+        return k;
+    });
+    if (inside.every((x) => x)) return [[...ring, ring[0]]];
+    const start = inside.findIndex((x) => !x);
+    if (start < 0) return [];
+    const out: Pt[][] = [];
+    let run: Pt[] = [];
+    for (let i = 1; i <= ring.length; i++) {
+        const k = (start + i) % ring.length;
+        if (inside[k]) run.push(ring[k]);
+        else {
+            if (run.length >= 2) out.push(run);
+            run = [];
+        }
+    }
+    if (run.length >= 2) out.push(run);
+    return out;
 }

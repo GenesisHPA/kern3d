@@ -78,3 +78,19 @@ export function ringLength(ring: readonly Pt[]): number {
 export function oriented(ring: Pt[], counterClockwise: boolean): Pt[] {
     return ringArea(ring) > 0 === counterClockwise ? ring : [...ring].reverse();
 }
+
+/** Where both regions are (non-zero fill). */
+export function intersectRegions(a: readonly Pt[][], b: readonly Pt[][]): Pt[][] {
+    if (a.length === 0 || b.length === 0) return [];
+    const c = new ClipperLib.Clipper();
+    c.AddPaths(toInt(a), ClipperLib.PolyType.ptSubject, true);
+    c.AddPaths(toInt(b), ClipperLib.PolyType.ptClip, true);
+    const out: IntPath[] = [];
+    c.Execute(
+        ClipperLib.ClipType.ctIntersection,
+        out,
+        ClipperLib.PolyFillType.pftNonZero,
+        ClipperLib.PolyFillType.pftNonZero,
+    );
+    return fromInt(out);
+}

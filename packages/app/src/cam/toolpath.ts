@@ -3,7 +3,7 @@
 
 import { type CamTool, isKnife, knifeOf } from "./camTools";
 import { knifeCanDo, knifeLineMoves, knifeRingMoves } from "./dragKnife";
-import { offsetRegion, oriented, type Pt, region, ringArea, ringLength } from "./offset";
+import { intersectRegions, offsetRegion, oriented, type Pt, region, ringArea, ringLength } from "./offset";
 import { finish3d, type HeightField, rough3d, tipHeights } from "./surface3d";
 
 /**
@@ -96,6 +96,12 @@ export interface CamOperation {
      */
     finishOnly?: boolean;
     /**
+     * Finishing only: the floor this level really has (its area without the deeper pockets
+     * inside it, already cut lower) — the floor pass covers just that, a cutter's reach round it,
+     * not the air over the deeper pockets.
+     */
+    floorRings?: Pt[][];
+    /**
      * Engraving a broken edge of a model (from «Распознать деталь»): the angled cutter follows the
      * part's height field — down to `depth`, never into the part; `startDepth` is the edge's level.
      */
@@ -115,6 +121,8 @@ export interface MillMove {
     x: number;
     y: number;
     z: number;
+    /** A cut at this share of the operation's feed (a full-width slot in a fast roughing). */
+    feedScale?: number;
 }
 
 export interface Heights {
@@ -170,6 +178,20 @@ class Path {
     last(): MillMove | undefined {
         return this.moves.at(-1);
     }
+    /** The share of the feed the cuts pushed now take (1 — the operation's feed). */
+    feedScale = 1;
+    /**
+     * Down to just over the level a cut starts at at rapid (the column above it cleared by the
+     * levels before): set by operations that start below the top under cleared ground.
+     */
+    fastDown = false;
+    /** Down to `z` from over the work: rapid to just above it when allowed, then at plunge feed. */
+    down(x: number, y: number, z: number) {
+        const l = this.last();
+        if (this.fastDown && l && l.type === "rapid" && z < -this.h.clearance)
+            this.push("rapid", x, y, z + this.h.clearance);
+        this.push("plunge", x, y, z);
+    }
     push(type: MillMove["type"], x: number, y: number, z: number) {
         const l = this.last();
         if (
@@ -179,7 +201,9 @@ class Path {
             Math.abs(l.z - z) < 1e-6
         )
             return;
-        this.moves.push({ type, x, y, z });
+        if (type === "feed" && this.feedScale !== 1)
+            this.moves.push({ type, x, y, z, feedScale: this.feedScale });
+        else this.moves.push({ type, x, y, z });
     }
     /** Up to safe height, across, down to just above the work. */
     approach(p: Pt) {
@@ -277,7 +301,7 @@ function cutRingAt(
     if (enter) path.approach(start);
     let z = opts.from ?? 0;
     // down at plunge feed to the top (or the last level cut), then ramp from there
-    if (enter) path.push("plunge", start.x, start.y, z);
+    if (enter) path.down(start.x, start.y, z);
     const inTab = (s: number) => {
         const t = opts.tabs;
         if (t === undefined) return false;
@@ -343,9 +367,11 @@ function cutRingAt(
 }
 
 /** An open line followed level by level, there and back (no lift between levels). */
-function cutLine(path: Path, line: Pt[], zs: number[]) {
+function cutLine(path: Path, line: Pt[], zs: number[], from?: number) {
     if (line.length < 2) return;
     path.approach(line[0]);
+    // cleared ground above (a level's corners): fast down to it first
+    if (from !== undefined && from < 0) path.down(line[0].x, line[0].y, from);
     let forward = true;
     for (const level of zs) {
         const pts = forward ? line : [...line].reverse();
@@ -375,11 +401,18 @@ export function operationMoves(
     const c = cutData(op, tool);
     // where the material starts: a profile / pocket under a level already cleared
     const start =
-        op.kind === "profile" || op.kind === "pocket"
+        op.kind === "profile" || op.kind === "pocket" || (op.kind === "engrave" && !op.onSurface)
             ? Math.max(0, Math.min(op.startDepth ?? 0, op.depth))
             : 0;
     const zs = levelsFrom(start, op.depth, c.stepDown);
     const path = new Path(h);
+    // under ground already cleared (a level below the top, a 3D roughing pass from the one above):
+    // down to it at rapid — not the step-down finishing, whose band may have a step left over it
+    path.fastDown =
+        op.kind === "pocket" ||
+        op.kind === "profile" ||
+        (op.kind === "engrave" && !op.onSurface) ||
+        (op.kind === "rough3d" && op.cusp === undefined);
     const radius = tool.diameter / 2;
     if (op.kind === "drill") {
         const peck = op.peck > 0 ? op.peck : op.depth;
@@ -491,8 +524,8 @@ export function operationMoves(
     if (op.kind === "engrave") {
         for (const r of op.rings) {
             if (r.length >= 3 && Math.hypot(r[0].x - r.at(-1)!.x, r[0].y - r.at(-1)!.y) < 1e-6)
-                cutRing(path, r.slice(0, -1), zs, { ramp: op.ramp });
-            else cutLine(path, r, zs);
+                cutRing(path, r.slice(0, -1), zs, { ramp: op.ramp, from: -start });
+            else cutLine(path, r, zs, -start);
         }
         return path.moves;
     }
@@ -538,7 +571,12 @@ export function operationMoves(
     // pocket: rings from the wall inwards, a step-over apart, cut from the middle out at each level
     // — cavity by cavity: each separate area all its levels down before the cutter goes on to the
     // nearest next one (rings taken by turns across cavities hopped between them every ring)
-    const areas = separateAreas(offsetRegion(base, -(radius + op.allowance)));
+    const centres = offsetRegion(base, -(radius + op.allowance));
+    const areas = separateAreas(
+        finish?.only && op.floorRings && op.floorRings.length > 0
+            ? intersectRegions(centres, offsetRegion(region(closedRings(op.floorRings)), radius * 0.95))
+            : centres,
+    );
     // with a floor allowance the floor is cleared once more at full depth (still off the walls)
     const clearing = finish && finish.floor > 0 ? [...rough, -op.depth] : rough;
     const first = finish?.only ? -(op.depth - finish.floor) : -start;
@@ -564,10 +602,22 @@ export function operationMoves(
             rounds.push(current);
             current = offsetRegion(current, -c.stepOver);
         }
-        const ordered = rounds.reverse().flat();
+        rounds.reverse();
+        // a fast roughing (a pass deeper than the tool's own, a narrow step-over, a raised feed):
+        // the first ring in the middle cuts its full width, a slot — it goes down in the tool's
+        // own steps at the tool's own feed, the rings after it at the full depth
+        const slotFirst = !finish?.only && c.stepDown > tool.stepDown * 1.2 && rounds.length > 1;
+        const ordered = (slotFirst ? rounds.slice(1) : rounds).flat();
         clearing.forEach((level, i) => {
             // finishing only: the floor taken from where the roughing stopped
             const from = i === 0 ? first : clearing[i - 1];
+            if (slotFirst) {
+                const steps = levelsFrom(-from, -level, Math.max(0.05, tool.stepDown)).map((z) => z);
+                path.feedScale = Math.min(1, tool.feed / Math.max(1, c.feed));
+                for (const r of rounds[0])
+                    cutRing(path, oriented(r, op.climb), steps, { ramp: op.ramp, from });
+                path.feedScale = 1;
+            }
             for (const r of ordered)
                 cutRing(path, oriented(r, op.climb), [level], {
                     ramp: op.ramp,

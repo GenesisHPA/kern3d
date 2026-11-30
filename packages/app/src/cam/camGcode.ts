@@ -166,10 +166,17 @@ export function millProgram(
             const mv = list[li];
             if (arcs && mv.type === "feed") {
                 let end = li;
-                while (end + 1 < list.length && list[end + 1].type === "feed") end++;
+                // a run of cuts at one feed
+                while (
+                    end + 1 < list.length &&
+                    list[end + 1].type === "feed" &&
+                    (list[end + 1].feedScale ?? 1) === (mv.feedScale ?? 1)
+                )
+                    end++;
                 if (end - li >= 3) {
                     const run = list.slice(li, end + 1);
                     const pieces = fitArcs(pos, run);
+                    const runFeed = c.feed * (mv.feedScale ?? 1);
                     if (pieces.some((q) => q.kind === "arc")) {
                         const start0 = pos;
                         for (const q of pieces) {
@@ -180,9 +187,9 @@ export function millProgram(
                             if (to.y !== pos.y || q.kind === "arc") words.push(`Y${f(to.y)}`);
                             if (to.z !== pos.z) words.push(`Z${f(to.z)}`);
                             if (q.kind === "arc") words.push(`I${f(q.cx - pos.x)}`, `J${f(q.cy - pos.y)}`);
-                            if (c.feed !== feed) {
-                                words.push(`F${Math.round(c.feed)}`);
-                                feed = c.feed;
+                            if (runFeed !== feed) {
+                                words.push(`F${Math.round(runFeed)}`);
+                                feed = runFeed;
                             }
                             out.push(words.filter((w) => w !== "").join(" "));
                             mode = g;
@@ -198,7 +205,7 @@ export function millProgram(
                         // the time as the straight pieces' (the arcs follow them within 0.005 mm)
                         let prev = start0;
                         for (const r of run) {
-                            seconds += (Math.hypot(r.x - prev.x, r.y - prev.y, r.z - prev.z) / c.feed) * 60;
+                            seconds += (Math.hypot(r.x - prev.x, r.y - prev.y, r.z - prev.z) / runFeed) * 60;
                             prev = r;
                         }
                         li = end;
@@ -207,7 +214,12 @@ export function millProgram(
                 }
             }
             const g = mv.type === "rapid" ? "G0" : "G1";
-            const want = mv.type === "rapid" ? m.rapidFeed : mv.type === "plunge" ? c.plunge : c.feed;
+            const want =
+                mv.type === "rapid"
+                    ? m.rapidFeed
+                    : mv.type === "plunge"
+                      ? c.plunge
+                      : c.feed * (mv.feedScale ?? 1);
             const words = [g === mode ? "" : g];
             if (mv.x !== pos.x) words.push(`X${f(mv.x)}`);
             if (mv.y !== pos.y) words.push(`Y${f(mv.y)}`);
