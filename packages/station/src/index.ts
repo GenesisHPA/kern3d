@@ -70,9 +70,23 @@ function openFile() {
     input.type = "file";
     input.accept = ".nc,.ngc,.gcode,.gc,.tap,.txt";
     input.multiple = true;
+    // Kept in the page until the choice is made: a detached input can be collected while the
+    // file dialog is still open (a slow touch pick in the kiosk), and its change then never fires.
+    input.style.display = "none";
+    document.body.append(input);
+    const done = () => input.remove();
+    input.addEventListener("cancel", done);
     input.onchange = async () => {
-        for (const file of input.files ?? [])
-            jobs.add(file.name.replace(/\.[^.]+$/, ""), await file.text(), "file");
+        try {
+            for (const file of input.files ?? []) {
+                jobs.add(file.name.replace(/\.[^.]+$/, ""), await file.text(), "file");
+                ui.toast(`📥 ${file.name}`);
+            }
+        } catch (err) {
+            ui.toast(`Не удалось открыть файл: ${err instanceof Error ? err.message : String(err)}`);
+        } finally {
+            done();
+        }
     };
     input.click();
 }
