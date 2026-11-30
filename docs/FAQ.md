@@ -669,6 +669,15 @@ STL больше 100 000 треугольников открывается **с�
 
 <!-- ключи: обновить, обновление, новая версия, скачать kern3d, установить, релизы, update -->
 
+### Есть ли Kern3D для Mac / Linux deb / ARM?
+
+Да. На странице [последнего релиза](https://github.com/GenesisHPA/kern3d/releases/latest): Windows x64 и ARM64 (установщик `Kern3D-Setup.exe` / `Kern3D-Setup-arm64.exe` и zip без установки), Linux x64 и ARM64 (AppImage, `.deb`, `.rpm`, `.tar.gz`), macOS для Apple Silicon (`Kern3D-mac-arm64.dmg`) и Intel (`Kern3D-mac-x64.dmg`). Программа для Mac не подписана сертификатом Apple: первый запуск — правый клик → «Открыть» (macOS 15+: «Конфиденциальность и безопасность» → «Всё равно открыть») или `xattr -cr /Applications/Kern3D.app`. Сами обновляются установщики Windows и AppImage; остальные сборки сообщают о новой версии и открывают страницу загрузки. Станки по USB в Linux: пользователь в группе `dialout`.
+
+Подробно — [Телефон, планшет и настольное приложение → Установка](guide/15-phone-and-desktop.md#101-установка).
+
+<!-- ключи: mac, macos, macbook, apple silicon, m1, intel, dmg, linux, deb, rpm, ubuntu, fedora, arm, arm64, aarch64, raspberry pi, snapdragon, portable, без установки, zip, tar.gz, xattr, dialout -->
+
+
 ## Прочее
 
 ### Как сменить язык или тему?
