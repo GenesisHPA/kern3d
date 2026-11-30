@@ -28,7 +28,7 @@ watchErrors();
 /** Where is what: the Russian manual and FAQ, published to the project wiki from docs/. */
 const FAQ = "https://github.com/GenesisHPA/kern3d/wiki/FAQ";
 const GUIDE = "https://github.com/GenesisHPA/kern3d/wiki";
-const TELEGRAM_GROUP = "https://t.me/HPA_AirSoft_System_Development/71332";
+const TELEGRAM_GROUP = "https://t.me/kern3d";
 
 interface ApplicationCommand {
     display: I18nKeys;
