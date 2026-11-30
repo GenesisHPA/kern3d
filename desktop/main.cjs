@@ -251,6 +251,50 @@ function enableUsbDriverSwitch() {
  * download or the browser's font-access prompt: one upright regular face per family, read from
  * the registry. Only files the registry lists can be read back.
  */
+/**
+ * «Отправить на станок»: a milling program to the Kern3D CNC station on the local network
+ * (its port 8765 takes a job and a ping, nothing else). Sent from here, not the window: the
+ * window is a secure page, which may not fetch plain http on the network.
+ */
+function enableStation() {
+    const { ipcMain } = require("electron");
+    const fromApp = (event) => isInternal(event.senderFrame?.url ?? "");
+    const url = (address, path) => {
+        const a = String(address ?? "").trim();
+        if (!/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(a)) return undefined;
+        return `http://${/:\d+$/.test(a) ? a : `${a}:8765`}${path}`;
+    };
+    const call = async (target, init) => {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 8000);
+        try {
+            const r = await net.fetch(target, { ...init, signal: ctrl.signal });
+            const body = await r.json().catch(() => ({}));
+            return r.ok ? { ok: true, ...body } : { ok: false, error: body.error ?? `HTTP ${r.status}` };
+        } catch (e) {
+            return { ok: false, error: ctrl.signal.aborted ? "timeout" : String(e?.message ?? e) };
+        } finally {
+            clearTimeout(timer);
+        }
+    };
+    ipcMain.handle("station:ping", async (event, address) => {
+        const target = url(address, "/api/ping");
+        if (!fromApp(event) || !target) return { ok: false, error: "address" };
+        return call(target, { method: "GET" });
+    });
+    ipcMain.handle("station:send", async (event, address, name, text) => {
+        const target = url(address, "/api/jobs");
+        if (!fromApp(event) || !target) return { ok: false, error: "address" };
+        if (typeof text !== "string" || text.length === 0 || text.length > 50 * 1024 * 1024)
+            return { ok: false, error: "program" };
+        return call(target, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: String(name ?? "Kern3D").slice(0, 200), text }),
+        });
+    });
+}
+
 function enableSystemFonts() {
     const { ipcMain } = require("electron");
     const fs = require("node:fs");
@@ -474,6 +518,7 @@ if (!app.requestSingleInstanceLock()) {
         serveBundledApp();
         enableUsbDriverSwitch();
         enableSystemFonts();
+        enableStation();
         mainWindow = createWindow();
         setupUpdates(mainWindow);
     });

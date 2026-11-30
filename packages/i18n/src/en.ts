@@ -1538,6 +1538,16 @@ export default {
         "mill.ramp": "Ramp entry",
         "mill.allowance": "Wall allowance, mm",
         "mill.finishPasses": "Finishing passes (0 — none)",
+        "mill.sendStation": "Send to the machine (Kern3D CNC on the network)",
+        "mill.sendStation.address":
+            "Set the station's address in «Machine»: the IP on its screen, e.g. 192.168.1.50",
+        "mill.stationAddress": "Kern3D CNC station: address",
+        "mill.sendStation.desktopOnly":
+            "Sending to the machine works in the Kern3D desktop program. In the browser save the G-code (⤓) and open it on the station",
+        "mill.sendStation.empty": "Nothing to send: no operations",
+        "mill.sendStation.failed":
+            "The station {0} did not answer: {1}. Check the computer and the station are on one network",
+        "mill.sendStation.sent": "Sent to the machine {0} — the job is in its queue",
         "mill.fromSolid": "Read the part",
         "mill.fromSolid.done": "Part read: {0} operations. Check the cutters and feeds",
         "mill.fromSolid.sloped":

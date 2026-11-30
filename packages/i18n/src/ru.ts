@@ -1351,6 +1351,16 @@ export default {
         "mill.ramp": "Врезание наклоном",
         "mill.allowance": "Припуск на стенки, мм",
         "mill.finishPasses": "Чистовых проходов (0 — нет)",
+        "mill.sendStation": "Отправить на станок (Kern3D CNC по сети)",
+        "mill.sendStation.address":
+            "Укажите адрес станции во вкладке «Станок»: IP с экрана станции, например 192.168.1.50",
+        "mill.stationAddress": "Станция Kern3D CNC: адрес",
+        "mill.sendStation.desktopOnly":
+            "Отправка на станок работает в программе Kern3D для компьютера. В браузере сохраните G-code (⤓) и откройте его на станции",
+        "mill.sendStation.empty": "Нечего отправлять: нет операций",
+        "mill.sendStation.failed":
+            "Станция {0} не ответила: {1}. Проверьте, что ноутбук и станция в одной сети",
+        "mill.sendStation.sent": "Отправлено на станок {0} — задание в очереди",
         "mill.fromSolid": "Распознать деталь",
         "mill.fromSolid.done": "Деталь распознана: операций — {0}. Проверьте фрезы и режимы",
         "mill.fromSolid.sloped":

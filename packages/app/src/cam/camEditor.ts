@@ -3,7 +3,7 @@
 
 import { Id, PubSub, ShapeNode, Transaction, workspaceTabs } from "@chili3d/core";
 import { bodyOutline, type ModelView } from "../laser/fromModel";
-import { button, checkbox, el, heading, numberField, row, select, t } from "../laser/laserUi";
+import { button, checkbox, el, heading, numberField, row, select, t, textField } from "../laser/laserUi";
 import { importSvg } from "../laser/svgImport";
 import { MachineControl } from "./camControl";
 import { type MillJob, type MillNode, parseMillJob } from "./camData";
@@ -284,6 +284,7 @@ export class MillEditor {
                 { className: style.group },
                 iconButton("⇪", "mill.importSvg", () => void this.importSvgFile()),
                 iconButton("⤓", "mill.saveGcode", () => this.saveGcode()),
+                iconButton("📡", "mill.sendStation", () => void this.sendToStation()),
             ),
             el(
                 "span",
@@ -423,6 +424,46 @@ export class MillEditor {
         s.height = Math.max(s.height, maxY - minY + 2 * margin);
         this.data.shapes.push({ id, name, rings: moved, points: circleCentres(moved) });
         this.commit();
+    }
+
+    /**
+     * «Отправить на станок»: the program into the Kern3D CNC station's queue over the local
+     * network (the desktop program only — a web page may not reach plain http on the network).
+     * The station's address is set in «Станок» and kept on this computer.
+     */
+    private async sendToStation() {
+        const api = (
+            globalThis as {
+                kern3dDesktop?: {
+                    station?: {
+                        send(a: string, n: string, t: string): Promise<{ ok: boolean; error?: string }>;
+                    };
+                };
+            }
+        ).kern3dDesktop?.station;
+        if (!api) {
+            PubSub.default.pub("showToast", "mill.sendStation.desktopOnly" as never);
+            return;
+        }
+        const KEY = "kern3d.station.address";
+        const address = (localStorage.getItem(KEY) ?? "").trim();
+        if (!address) {
+            // the address is set once in «Станок»
+            this.panel = "machine";
+            this.render();
+            PubSub.default.pub("showToast", "mill.sendStation.address" as never);
+            return;
+        }
+        const p = this.program();
+        if (p.moves.length === 0) {
+            PubSub.default.pub("showToast", "mill.sendStation.empty" as never);
+            return;
+        }
+        const r = await api.send(address, this.node.name, p.gcode);
+        if (r.ok) PubSub.default.pub("showToast", "mill.sendStation.sent" as never, address);
+        else {
+            PubSub.default.pub("showToast", "mill.sendStation.failed" as never, address, r.error ?? "");
+        }
     }
 
     private saveGcode() {
@@ -1147,6 +1188,12 @@ export class MillEditor {
             this.commit();
         };
         return [
+            row(
+                "mill.stationAddress",
+                textField(localStorage.getItem("kern3d.station.address") ?? "", (v) =>
+                    localStorage.setItem("kern3d.station.address", v.trim()),
+                ),
+            ),
             heading("mill.stock"),
             el(
                 "div",

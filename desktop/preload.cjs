@@ -15,6 +15,12 @@ contextBridge.exposeInMainWorld("kern3dDesktop", {
         /** Asks Windows for administrator rights and switches; resolves with the new status. */
         install: (to) => ipcRenderer.invoke("usb-driver:install", to),
     },
+    station: {
+        /** The station answers at `address` (IP or name, port 8765 unless given): {ok, station, host, queue} */
+        ping: (address) => ipcRenderer.invoke("station:ping", address),
+        /** A program into the station's queue: {ok, id} or {ok: false, error} */
+        send: (address, name, text) => ipcRenderer.invoke("station:send", address, name, text),
+    },
     fonts: {
         /** The installed font families with an upright regular face: [{family}] */
         list: () => ipcRenderer.invoke("fonts:list"),
