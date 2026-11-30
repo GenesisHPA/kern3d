@@ -43,6 +43,13 @@ const MIN_CARME_TO_TARGET = 50;
  * opens at the scale of the first thing the user is likely to draw.
  */
 const SHAPE_EMPTY_SIZE = 80;
+/**
+ * Screen pixels at the bottom of the viewport that "fit" keeps the model out of: the floating
+ * navigation bar sits there (10 px off the edge, ~40 px tall), and a fitted corner used to
+ * land under it. Only an interactive fit of real content leaves it — a capture asks for its
+ * own aspect and frames the whole image, and an empty scene keeps the Home framing exact.
+ */
+export const FIT_BOTTOM_INSET_PX = 64;
 /** The default ("Home") viewing direction, eye → target reversed: front-right-top, Z up. */
 export const HOME_DIRECTION: Vector3 = new Vector3(1, -1, 1).normalize();
 /** Eye distance that frames a sphere of `radius` in the vertical field of view. */
@@ -293,27 +300,46 @@ export class CameraController extends Observable implements ICameraController {
     fitContent(options?: CameraTransitionOptions): void {
         const context = this.view.document.visual.context as ThreeVisualContext;
         const sphere = this.getBoundingSphere(context, options?.scope);
+        const empty = sphere.radius < 0;
+        if (empty) sphere.radius = SHAPE_EMPTY_SIZE;
         // The limiting half-angle: the vertical one for a landscape frame, the narrower horizontal
         // one for a portrait frame. `aspect` lets a capture fit the shape it is about to render
         // rather than the viewport the user happens to have.
         const aspect = options?.aspect ?? this._width / this._height;
         let fieldOfView = CAMERA_FOV / 2.0;
         if (aspect < 1) fieldOfView *= aspect;
+        const inset = empty ? 0 : this.fitInset(options);
+        if (inset > 0) {
+            // the half-angle the band above the navigation bar spans
+            const usable = (this._height - inset) / this._height;
+            const band = Math.atan(usable * Math.tan((CAMERA_FOV / 2) * DEG_TO_RAD)) / DEG_TO_RAD;
+            fieldOfView = Math.min(fieldOfView, band);
+        }
 
         const distance = framingDistance(sphere.radius, fieldOfView);
         // Framed along the direction the camera is heading, not a mid-flight one, so the lookAt that
         // opens a sketch still decides the orientation when a fitContent follows it immediately.
         const base = this.settledPose();
         const direction = base.target.clone().sub(base.position).normalize();
+        // Aim below the content's centre by half the inset, so the content centres in the band
+        // above the bar rather than in the whole viewport.
+        const worldPerPixel = (2 * distance * Math.tan((CAMERA_FOV / 2) * DEG_TO_RAD)) / this._height;
+        const target = sphere.center.clone().sub(base.up.clone().multiplyScalar((inset / 2) * worldPerPixel));
 
         this.beginTransition(
             {
-                position: sphere.center.clone().sub(direction.multiplyScalar(distance)),
-                target: sphere.center.clone(),
+                position: target.clone().sub(direction.multiplyScalar(distance)),
+                target,
                 up: base.up,
             },
             options?.duration,
         );
+    }
+
+    /** See `FIT_BOTTOM_INSET_PX`: 0 for a capture, or a viewport too small to spare it. */
+    private fitInset(options?: CameraTransitionOptions): number {
+        if (options?.aspect !== undefined) return 0;
+        return this._height > 3 * FIT_BOTTOM_INSET_PX ? FIT_BOTTOM_INSET_PX : 0;
     }
 
     private getBoundingSphere(context: ThreeVisualContext, scope: "auto" | "all" | "selection" = "auto") {
@@ -344,9 +370,6 @@ export class CameraController extends Observable implements ICameraController {
 
         const sphere = new Sphere();
         box.getBoundingSphere(sphere);
-        if (sphere.radius < 0) {
-            sphere.radius = SHAPE_EMPTY_SIZE;
-        }
         return sphere;
     }
 

@@ -15,7 +15,7 @@ import {
     Scene,
     Vector3,
 } from "three";
-import { CameraController, HOME_DIRECTION } from "../src/cameraController";
+import { CameraController, FIT_BOTTOM_INSET_PX, HOME_DIRECTION } from "../src/cameraController";
 import { Constants } from "../src/constants";
 import type { ThreeHighlighter } from "../src/threeHighlighter";
 import type { ThreeView } from "../src/threeView";
@@ -441,6 +441,49 @@ describe("CameraController — fitContent", () => {
         expect(cc.target.y).toBeCloseTo(0);
         expect(cc.target.z).toBeCloseTo(0);
         expect(cc.cameraPosition.distanceTo(cc.cameraTarget)).toBeCloseTo(expectedDistance);
+    });
+
+    test("an interactive fit keeps the model above the floating navigation bar", () => {
+        const view = createFakeView();
+        addBoxMesh(view, 10);
+        const cc = new CameraController(view);
+        cc.setSize(1600, 800);
+        cc.fitContent();
+
+        const radius = Math.sqrt(3 * 10 * 10);
+        // the content fits the band above the bar: farther back than a whole-viewport fit
+        const plain = radius / Math.sin((25 * Math.PI) / 180);
+        const distance = cc.cameraPosition.distanceTo(cc.cameraTarget);
+        expect(distance).toBeGreaterThan(plain);
+        // and the sphere's lowest point projects above the bar: (height - inset) from the top
+        const camera = cc.camera;
+        camera.updateMatrixWorld();
+        const up = new Vector3(cc.cameraUp.x, cc.cameraUp.y, cc.cameraUp.z);
+        const forward = new Vector3().subVectors(
+            new Vector3(cc.cameraTarget.x, cc.cameraTarget.y, cc.cameraTarget.z),
+            new Vector3(cc.cameraPosition.x, cc.cameraPosition.y, cc.cameraPosition.z),
+        );
+        const screenUp = up
+            .clone()
+            .sub(forward.clone().normalize().multiplyScalar(up.dot(forward.clone().normalize())));
+        const lowest = screenUp.normalize().multiplyScalar(-radius);
+        const ndc = lowest.project(camera);
+        const pixelY = ((1 - ndc.y) / 2) * 800;
+        expect(pixelY).toBeLessThan(800 - FIT_BOTTOM_INSET_PX + 1);
+    });
+
+    test("a capture fit (with its own aspect) leaves no inset", () => {
+        const view = createFakeView();
+        addBoxMesh(view, 10);
+        const cc = new CameraController(view);
+        cc.setSize(1600, 800);
+        cc.fitContent({ duration: 0, aspect: 2 });
+        const radius = Math.sqrt(3 * 10 * 10);
+        expect(cc.cameraPosition.distanceTo(cc.cameraTarget)).toBeCloseTo(
+            radius / Math.sin((25 * Math.PI) / 180),
+        );
+        expect(cc.cameraTarget.x).toBeCloseTo(0);
+        expect(cc.cameraTarget.z).toBeCloseTo(0);
     });
 
     test("fitContent ignores invalid geometry and completes the camera transition", () => {
