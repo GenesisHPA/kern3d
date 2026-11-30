@@ -81,6 +81,19 @@ export class CamView {
     private stockMesh?: Three.Mesh;
     private stockColors?: Float32Array;
     private pathsDone: Three.LineSegments[] = [];
+    private pathsAhead: Three.LineSegments[] = [];
+    /**
+     * The tool paths on the stock: only what is still to cut (the default — the cut itself shows
+     * what is done), all of it (the part done bright), or none.
+     */
+    private pathMode: "ahead" | "all" | "off" = (() => {
+        try {
+            const v = localStorage.getItem("kern3d.mill.paths");
+            return v === "all" || v === "off" ? v : "ahead";
+        } catch {
+            return "ahead";
+        }
+    })();
     private pathPrefix: Uint32Array[] = [];
     private cutter?: Three.Group;
     private spinner?: Three.Group;
@@ -198,6 +211,17 @@ export class CamView {
         });
         sketchBtn.dataset["on"] = "1";
         sketchBtn.style.background = "#4dabf755";
+        const glyph = { ahead: "⟿", all: "⟿⟿", off: "⟿̸" } as const;
+        const pathsBtn = btn(glyph[this.pathMode], "mill.view.paths", () => {
+            this.pathMode = this.pathMode === "ahead" ? "all" : this.pathMode === "all" ? "off" : "ahead";
+            try {
+                localStorage.setItem("kern3d.mill.paths", this.pathMode);
+            } catch {}
+            pathsBtn.textContent = glyph[this.pathMode];
+            pathsBtn.title = `${t("mill.view.paths")}: ${t(`mill.view.paths.${this.pathMode}`)}`;
+            this.applyPathMode();
+        });
+        pathsBtn.title = `${t("mill.view.paths")}: ${t(`mill.view.paths.${this.pathMode}`)}`;
         const sectionBtn = btn("◧", "mill.view.section", () => {
             this.toggleSection();
             sectionBtn.dataset["on"] = this.section ? "1" : "";
@@ -210,6 +234,7 @@ export class CamView {
             btn(t("mill.view.side"), "mill.view.side", () => this.preset("side")),
             btn("⤢", "mill.view.fit", () => this.fit()),
             sketchBtn,
+            pathsBtn,
             sectionBtn,
         );
         this.readout.style.cssText = `position:absolute;left:8px;bottom:44px;padding:5px 9px;font:11px/1.45 ui-monospace,Consolas,monospace;white-space:pre;pointer-events:none;${glass}`;
@@ -571,6 +596,7 @@ export class CamView {
     private buildPaths(world: Three.Group) {
         const THREE = this.three!;
         this.pathsDone = [];
+        this.pathsAhead = [];
         this.pathPrefix = [];
         const n = this.moves.length;
         const kinds = ["rapid", "plunge", "feed"] as const;
@@ -607,7 +633,11 @@ export class CamView {
                           gapSize: 1.2,
                       })
                     : new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity });
-            const ahead = new THREE.LineSegments(geometry, make(kind === "rapid" ? 0.25 : 0.3));
+            // the path still to cut: the same points, its own draw range (from the tool on)
+            const aheadGeometry = new THREE.BufferGeometry();
+            aheadGeometry.setAttribute("position", geometry.getAttribute("position"));
+            aheadGeometry.setAttribute("color", geometry.getAttribute("color"));
+            const ahead = new THREE.LineSegments(aheadGeometry, make(kind === "rapid" ? 0.15 : 0.3));
             const done = new THREE.LineSegments(geometry, make(kind === "rapid" ? 0.6 : 1));
             if (kind === "rapid") {
                 ahead.computeLineDistances();
@@ -616,13 +646,28 @@ export class CamView {
             done.renderOrder = 1;
             world.add(ahead, done);
             this.pathsDone.push(done);
+            this.pathsAhead.push(ahead);
             this.pathPrefix.push(prefix[k]);
         });
+        this.applyPathMode();
+    }
+
+    private applyPathMode() {
+        for (const l of this.pathsAhead) l.visible = this.pathMode !== "off";
+        for (const l of this.pathsDone) l.visible = this.pathMode === "all";
+        this.updatePathsDone();
+        this.dirty = true;
     }
 
     private updatePathsDone() {
         const p = Math.min(this.sim?.progress ?? 0, this.moves.length);
         this.pathsDone.forEach((line, k) => line.geometry.setDrawRange(0, this.pathPrefix[k][p] * 2));
+        // the faint path still to cut: from the tool on
+        this.pathsAhead.forEach((line, k) => {
+            const prefix = this.pathPrefix[k];
+            const from = prefix[p] * 2;
+            line.geometry.setDrawRange(from, prefix[prefix.length - 1] * 2 - from);
+        });
     }
 
     private buildChips(world: Three.Group) {
