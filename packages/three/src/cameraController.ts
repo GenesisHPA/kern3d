@@ -38,7 +38,17 @@ const CAMERA_FOV = 50;
 const CAMERA_NEAR = 0.1;
 const CAMERA_FAR = 1e6;
 const MIN_CARME_TO_TARGET = 50;
-const SHAPE_EMPTY_SIZE = 800;
+/**
+ * The radius framed when there is nothing to frame: a part-sized ~170 mm field, so a new document
+ * opens at the scale of the first thing the user is likely to draw.
+ */
+const SHAPE_EMPTY_SIZE = 80;
+/** The default ("Home") viewing direction, eye → target reversed: front-right-top, Z up. */
+export const HOME_DIRECTION: Vector3 = new Vector3(1, -1, 1).normalize();
+/** Eye distance that frames a sphere of `radius` in the vertical field of view. */
+function framingDistance(radius: number, halfAngleDeg: number) {
+    return Math.abs(radius / Math.sin(halfAngleDeg * DEG_TO_RAD));
+}
 // A frame that arrives late (a background tab waking up) must not skip the whole fly-to.
 const MAX_TRANSITION_STEP_MS = 100;
 
@@ -70,7 +80,10 @@ export class CameraController extends Observable implements ICameraController {
     private _width: number = 100;
     private _height: number = 100;
     private _target: Vector3 = new Vector3();
-    private _position: Vector3 = new Vector3(1500, 1500, 1500);
+    // A new view opens exactly where "Home" flies on an empty scene.
+    private _position: Vector3 = HOME_DIRECTION.clone().multiplyScalar(
+        framingDistance(SHAPE_EMPTY_SIZE, CAMERA_FOV / 2),
+    );
     private _rotateCenter: Vector3 | undefined;
     private _camera: PerspectiveCamera | OrthographicCamera;
     private _transition?: CameraTransition;
@@ -287,7 +300,7 @@ export class CameraController extends Observable implements ICameraController {
         let fieldOfView = CAMERA_FOV / 2.0;
         if (aspect < 1) fieldOfView *= aspect;
 
-        const distance = Math.abs(sphere.radius / Math.sin(fieldOfView * DEG_TO_RAD));
+        const distance = framingDistance(sphere.radius, fieldOfView);
         // Framed along the direction the camera is heading, not a mid-flight one, so the lookAt that
         // opens a sketch still decides the orientation when a fitContent follows it immediately.
         const base = this.settledPose();

@@ -261,6 +261,48 @@ describe("ViewUtils", () => {
         });
     });
 
+    describe("raycastClosestPlane on an empty scene", () => {
+        // The home view (1,-1,1) at part scale, with the pointer near the origin: the ray
+        // through the pointer meets the vertical planes closer to the first point than the
+        // ground, which used to put the first typed box on a wall.
+        const eye = new XYZ({ x: 110, y: -110, z: 110 });
+        const homeDirection = new XYZ({ x: -1, y: 1, z: -1 }).normalize()!;
+        function homeView(rootChildren: object | undefined, at = eye, direction = homeDirection): IView {
+            return createMockView({
+                document: { modelManager: { rootNode: { firstChild: rootChildren, add: () => {} } } } as any,
+                cameraController: createMockCameraController({ cameraPosition: at }),
+                direction: () => direction,
+                up: () => XYZ.unitZ,
+            });
+        }
+        // a point on a vertical plane through the origin, just off the ground
+        const end = new XYZ({ x: 0, y: 3, z: 1 });
+
+        test("the ground wins when there is no model", () => {
+            const plane = ViewUtils.raycastClosestPlane(homeView(undefined), XYZ.zero, end);
+            expect(plane.normal.isEqualTo(XYZ.unitZ)).toBe(true);
+        });
+
+        test("reference geometry and empty folders are not model content", () => {
+            const folder = { add: () => {}, firstChild: { isReferenceGeometry: true } };
+            const plane = ViewUtils.raycastClosestPlane(homeView(folder), XYZ.zero, end);
+            expect(plane.normal.isEqualTo(XYZ.unitZ)).toBe(true);
+        });
+
+        test("with a model the nearest plane still decides", () => {
+            const plane = ViewUtils.raycastClosestPlane(homeView({ name: "Box" }), XYZ.zero, end);
+            expect(plane.normal.isEqualTo(XYZ.unitZ)).toBe(false);
+        });
+
+        test("a view from below the ground does not force it", () => {
+            const below = new XYZ({ x: 110, y: -110, z: -110 });
+            const view = homeView(undefined, below, new XYZ({ x: -1, y: 1, z: 1 }).normalize()!);
+            expect(ViewUtils.pointsAtEmptyGround(view, XYZ.zero, ViewUtils.rayFromEye(view, end))).toBe(
+                false,
+            );
+        });
+    });
+
     describe("viewPixelSize / worldPerPixel", () => {
         /**
          * An orthographic-style view whose rays are consistent with `direction`: adjacent

@@ -6,6 +6,27 @@ import { Precision } from "../foundation";
 import { Line, MathUtils, Plane, XYZ } from "../math";
 import type { IView } from "./view";
 
+/** Structural view of a node tree, so this module needs no runtime import of the model. */
+interface TreeNode {
+    readonly firstChild?: TreeNode;
+    readonly nextSibling?: TreeNode;
+    readonly isReferenceGeometry?: boolean;
+    readonly add?: unknown;
+}
+
+/** Any model content among these siblings: reference geometry and empty folders don't count. */
+function hasModelContent(node: TreeNode | undefined): boolean {
+    for (let n = node; n; n = n.nextSibling) {
+        if (n.isReferenceGeometry === true) continue;
+        // a folder (a linked-list node, see NodeUtils.isLinkedListNode) counts by its content
+        if (n.add === undefined || hasModelContent(n.firstChild)) return true;
+    }
+    return false;
+}
+
+/** A view tilted less than this off the ground (|dir.z|) does not see the ground as a floor. */
+const GROUND_MIN_TILT = 0.2;
+
 export class ViewUtils {
     /**
      * Sketch-plane units per screen pixel at viewport position (x, y), measured with
@@ -78,6 +99,19 @@ export class ViewUtils {
         return plane;
     }
 
+    /**
+     * True when the scene has no model yet and the pointer looks down onto the ground (XY)
+     * through `start`. Nothing else is there to draw against, so the ground wins over the
+     * vertical planes whatever the zoom: the first box typed on a new document lies on XY.
+     */
+    static pointsAtEmptyGround(view: IView, start: XYZ, ray: Line): boolean {
+        const root = view.document?.modelManager?.rootNode as unknown as TreeNode | undefined;
+        if (root === undefined || hasModelContent(root.firstChild)) return false;
+        const direction = view.direction();
+        if (direction.z > -GROUND_MIN_TILT) return false;
+        return ray.direction.dot(XYZ.unitZ) < 0 && ray.point.z > start.z;
+    }
+
     static raycastClosestPlane(view: IView, start: XYZ, end: XYZ): Plane {
         const direction = view.direction();
         if (
@@ -94,6 +128,7 @@ export class ViewUtils {
             new Plane({ origin: start, normal: XYZ.unitX, xvec: XYZ.unitY }),
             new Plane({ origin: start, normal: XYZ.unitY, xvec: XYZ.unitZ }),
         ];
+        if (ViewUtils.pointsAtEmptyGround(view, start, ray)) return planes[0];
         const absDots = planes.map((p) => Math.abs(p.normal.dot(direction)));
         const distances = planes.map((p) => p.intersectLine(ray)?.distanceTo(start));
         let result: [Plane, number | undefined, number] = [planes[0], distances[0], absDots[0]];

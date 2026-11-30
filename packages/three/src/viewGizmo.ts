@@ -3,7 +3,7 @@
 
 import { CAMERA_FLY_DURATION, I18n, type I18nKeys, type IViewGizmo, XYZ } from "@chili3d/core";
 import { Matrix4, Vector3 } from "three";
-import type { CameraController } from "./cameraController";
+import { type CameraController, HOME_DIRECTION } from "./cameraController";
 import type { ThreeView } from "./threeView";
 
 const MOUSE_LEFT = 1;
@@ -53,9 +53,6 @@ const FACES: readonly CubeFace[] = [
 const CORNERS: readonly Vector3[] = [-1, 1].flatMap((x) =>
     [-1, 1].flatMap((y) => [-1, 1].map((z) => v(x, y, z))),
 );
-
-/** Where the home button flies to: front-right-top, Z up. */
-const HOME_DIRECTION = v(1, -1, 1).normalize();
 
 function v(x: number, y: number, z: number) {
     return new Vector3(x, y, z);
