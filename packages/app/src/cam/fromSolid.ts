@@ -204,10 +204,45 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
     // between faces — is no hole: cut through, it would go into the part
     const all = offsetRegion(offsetRegion(union(seen), 0.05), -0.05);
     const outer = all.filter((r) => ringArea(r) > 0);
+    // a hole is through only if no face of the part lies inside it — one seen from below too
+    // (an overhang from the other side has no face looking up, but it is material all the same)
+    const centres: number[] = [];
+    for (let t = 0; t + 2 < idx.length; t += 3) {
+        const a = idx[t] * 3;
+        const b = idx[t + 1] * 3;
+        const c = idx[t + 2] * 3;
+        const nz = (p[b] - p[a]) * (p[c + 1] - p[a + 1]) - (p[b + 1] - p[a + 1]) * (p[c] - p[a]);
+        if (Math.abs(nz) < 1e-9) continue; // upright: a hole's own wall
+        centres.push((p[a] + p[b] + p[c]) / 3, (p[a + 1] + p[b + 1] + p[c + 1]) / 3);
+    }
+    const clear = (h: Pt[]) => {
+        const inner = offsetRegion([h], -0.3);
+        if (inner.length === 0) return true;
+        let x0 = Infinity;
+        let y0 = Infinity;
+        let x1 = -Infinity;
+        let y1 = -Infinity;
+        for (const q of h) {
+            x0 = Math.min(x0, q.x);
+            y0 = Math.min(y0, q.y);
+            x1 = Math.max(x1, q.x);
+            y1 = Math.max(y1, q.y);
+        }
+        for (let i = 0; i < centres.length; i += 2) {
+            const x = centres[i];
+            const y = centres[i + 1];
+            if (x < x0 || x > x1 || y < y0 || y > y1) continue;
+            let inside = false;
+            for (const ring of inner) if (inRingPt({ x, y }, ring)) inside = !inside;
+            if (inside) return false;
+        }
+        return true;
+    };
     const holes = all
         .filter((r) => ringArea(r) < -0.5)
         .map((r) => [...r].reverse())
-        .filter((h) => offsetRegion([h], -0.25).length > 0);
+        .filter((h) => offsetRegion([h], -0.25).length > 0)
+        .filter(clear);
     const levels: SolidLevel[] = [];
     const top = zs[0];
     let below: Pt[][] = [];
