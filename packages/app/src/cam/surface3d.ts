@@ -442,7 +442,11 @@ export function finish3d(
                     if (dr * dr + dc * dc > rw * rw) continue;
                     const rr = r + dr;
                     const cc = c + dc;
-                    if (rr >= 0 && cc >= 0 && rr < rows && cc < cols) nearWall[rr * cols + cc] = 1;
+                    if (rr < 0 || cc < 0 || rr >= rows || cc >= cols) continue;
+                    // a wall rising above the cutter there — not an edge the surface drops away at
+                    // (a plateau is finished right up to its edge)
+                    const n = rr * cols + cc;
+                    if (f.z[k] > tips[n] + 0.2) nearWall[n] = 1;
                 }
         }
     // rows only over the part itself (round it the walls are the waterlines' work, and the
