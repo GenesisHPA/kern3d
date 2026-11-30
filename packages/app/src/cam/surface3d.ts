@@ -408,7 +408,10 @@ export function finish3d(
     safeZ: number,
 ): Move3[] {
     const lowest = Math.max(f.bottom, f.top - o.maxDepth);
-    const steepTan = Math.tan(((o.steepDeg ?? 40) * Math.PI) / 180);
+    // steep and shallow overlap a little (5° each way) so no strip between them is left uncut
+    const steepDeg = o.steepDeg ?? 40;
+    const steepTan = Math.tan(((steepDeg - 5) * Math.PI) / 180);
+    const shallowTan = Math.tan(((steepDeg + 5) * Math.PI) / 180);
     const slope = slopes(f, tips);
     const { cols, rows, cell } = f;
     // only where the part is, a cutter radius round it
@@ -423,7 +426,10 @@ export function finish3d(
                         const cc = c + dc;
                         if (rr >= 0 && cc >= 0 && rr < rows && cc < cols) near[rr * cols + cc] = 1;
                     }
-    const shallow = (k: number) => near[k] === 1 && slope[k] <= steepTan && tips[k] >= lowest - 1e-6;
+    // rows only over the part itself (round it the walls are the waterlines' work, and the
+    // ground beside the part the roughing's and the outline's)
+    const shallow = (k: number) =>
+        f.z[k] > f.bottom + 1e-6 && slope[k] <= shallowTan && tips[k] >= lowest - 1e-6;
     const cellOf = (x: number, y: number) => {
         const c = Math.max(0, Math.min(cols - 1, Math.round((x - f.minX) / cell)));
         const r = Math.max(0, Math.min(rows - 1, Math.round((y - f.minY) / cell)));
@@ -444,7 +450,8 @@ export function finish3d(
         const last = here();
         if (last && last.type !== "rapid") {
             const d = Math.hypot(p.x - last.x, p.y - last.y);
-            if (d <= o.stepOver * 2.5 + cell) {
+            // a short step, and not up or down a wall (that is what the lift is for)
+            if (d <= o.stepOver * 2.5 + cell && Math.abs(p.z - last.z) <= Math.max(0.3, d * shallowTan)) {
                 const n = Math.max(1, Math.ceil(d / cell));
                 let high = Math.max(last.z, p.z);
                 for (let i = 1; i < n; i++) {
@@ -459,7 +466,7 @@ export function finish3d(
         }
         goTo(p);
     };
-    const minRun = Math.max(1, tool.diameter / 2);
+    const minRun = Math.max(cell * 3, 0.5);
 
     // ---- shallow: rows, area by area
     const areas = label(f, shallow);

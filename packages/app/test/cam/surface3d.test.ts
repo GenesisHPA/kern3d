@@ -164,8 +164,9 @@ describe("3D milling on a height field", () => {
             }
             prev = m;
         }
-        // the pocket floors are reached
-        expect(Math.min(...moves.map((m) => m.z))).toBeCloseTo(-8, 1);
+        // the pocket floors are reached (outside, the block's own walls go down to its bottom)
+        const inside = moves.filter((m) => m.x > 11 && m.x < 49 && m.y > 11 && m.y < 29);
+        expect(Math.min(...inside.map((m) => m.z))).toBeCloseTo(-8, 1);
     });
 
     test("roughing two cavities: one is taken all the way down before the other", () => {
