@@ -1672,6 +1672,7 @@ export const I18N_KEYS = [
     "mill.ramp",
     "mill.allowance",
     "mill.finishPasses",
+    "mill.stayDown",
     "mill.finishOnly",
     "mill.sendStation",
     "mill.sendStation.address",

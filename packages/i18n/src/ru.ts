@@ -1366,6 +1366,7 @@ export default {
         "mill.ramp": "Врезание наклоном",
         "mill.allowance": "Припуск на стенки, мм",
         "mill.finishPasses": "Чистовых проходов (0 — нет)",
+        "mill.stayDown": "Переходы между кольцами без подъёма (меньше холостых ходов)",
         "mill.finishOnly": "Только чистовая (черновая — отдельной операцией раньше)",
         "mill.sendStation": "Отправить на станок (Kern3D CNC по сети)",
         "mill.sendStation.address":

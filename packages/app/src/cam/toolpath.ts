@@ -122,6 +122,11 @@ export interface Heights {
     safeZ: number;
     /** Just above the work: where a plunge starts at feed, mm. */
     clearance: number;
+    /**
+     * Between a pocket's rings (and 3D roughing's) the cutter goes on at its depth to the next
+     * ring, a step-over away, instead of up to the safe height and down again (undefined — on).
+     */
+    stayDown?: boolean;
 }
 
 /** The ramp's slope, degrees: gentle enough for small cutters. */
@@ -161,8 +166,8 @@ export function levels(depth: number, stepDown: number): number[] {
 
 class Path {
     readonly moves: MillMove[] = [];
-    constructor(private readonly h: Heights) {}
-    private last(): MillMove | undefined {
+    constructor(readonly h: Heights) {}
+    last(): MillMove | undefined {
         return this.moves.at(-1);
     }
     push(type: MillMove["type"], x: number, y: number, z: number) {
@@ -211,7 +216,54 @@ function cutRing(
     path: Path,
     ring: Pt[],
     zs: number[],
-    opts: { ramp: boolean; from?: number; tabs?: { centres: number[]; half: number; top: number } },
+    opts: {
+        ramp: boolean;
+        from?: number;
+        tabs?: { centres: number[]; half: number; top: number };
+        /** Go on from where the cutter is, at its depth, if the ring is this near (mm). */
+        stay?: number;
+    },
+) {
+    // staying down: the ring started where it is nearest the cutter, reached at feed
+    const here = path.last();
+    const stay =
+        opts.stay !== undefined &&
+        path.h.stayDown !== false &&
+        here !== undefined &&
+        here.type !== "rapid" &&
+        zs.length === 1 &&
+        Math.abs(here.z - zs[0]) < 1e-6;
+    if (stay) {
+        let best = 0;
+        let bd = Infinity;
+        ring.forEach((q, i) => {
+            const d = Math.hypot(q.x - here.x, q.y - here.y);
+            if (d < bd) {
+                bd = d;
+                best = i;
+            }
+        });
+        if (bd <= opts.stay!) {
+            ring = [...ring.slice(best), ...ring.slice(0, best)];
+            path.push("feed", ring[0].x, ring[0].y, zs[0]);
+            cutRingAt(path, ring, zs, { ...opts, from: zs[0] }, false);
+            return;
+        }
+    }
+    cutRingAt(path, ring, zs, opts, true);
+}
+
+function cutRingAt(
+    path: Path,
+    ring: Pt[],
+    zs: number[],
+    opts: {
+        ramp: boolean;
+        from?: number;
+        tabs?: { centres: number[]; half: number; top: number };
+        stay?: number;
+    },
+    enter: boolean,
 ) {
     const cumulative = [0];
     for (let i = 0; i < ring.length; i++) {
@@ -222,10 +274,10 @@ function cutRing(
     const total = cumulative[ring.length];
     if (total <= 1e-6) return;
     const start = ring[0];
-    path.approach(start);
+    if (enter) path.approach(start);
     let z = opts.from ?? 0;
     // down at plunge feed to the top (or the last level cut), then ramp from there
-    path.push("plunge", start.x, start.y, z);
+    if (enter) path.push("plunge", start.x, start.y, z);
     const inTab = (s: number) => {
         const t = opts.tabs;
         if (t === undefined) return false;
@@ -286,7 +338,8 @@ function cutRing(
         s0 = (s0 + end) % total;
         z = level;
     }
-    path.retract();
+    // left at depth when the next ring may follow there (the next approach lifts if not)
+    if (opts.stay === undefined || path.h.stayDown === false) path.retract();
 }
 
 /** An open line followed level by level, there and back (no lift between levels). */
@@ -384,7 +437,7 @@ export function operationMoves(
         // cavity by cavity: each pass from the level above it in the same area
         for (const pass of levelsCut)
             for (const r of pass.rounds.flat())
-                cutRing(path, r, [pass.z], { ramp: op.ramp, from: pass.from });
+                cutRing(path, r, [pass.z], { ramp: op.ramp, from: pass.from, stay: c.stepOver * 1.5 });
         return path.moves;
     }
     if (op.kind === "helix" || op.kind === "thread") return helixMoves(op, tool, h, c.stepDown);
@@ -496,7 +549,8 @@ export function operationMoves(
         // finishing only: the floor taken from where the roughing stopped
         const first = finish?.only ? -(op.depth - finish.floor) : -start;
         const from = i === 0 ? first : clearing[i - 1];
-        for (const r of ordered) cutRing(path, oriented(r, op.climb), [level], { ramp: op.ramp, from });
+        for (const r of ordered)
+            cutRing(path, oriented(r, op.climb), [level], { ramp: op.ramp, from, stay: c.stepOver * 1.5 });
     });
     // then the walls (and the islands' walls): light passes at full depth
     if (finish)

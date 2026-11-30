@@ -132,6 +132,11 @@ export function millProgram(
             continue;
         }
         const list = operationMoves(op, t, m.heights, surface);
+        // every operation ends up at the safe height (a pocket's last ring may leave the cutter
+        // down, staying for a next ring that did not come)
+        const end = list.at(-1);
+        if (end && end.z < m.heights.safeZ - 1e-9)
+            list.push({ type: "rapid", x: end.x, y: end.y, z: m.heights.safeZ });
         if (list.length === 0) {
             skipped.push({ op, reason: "noGeometry" });
             continue;

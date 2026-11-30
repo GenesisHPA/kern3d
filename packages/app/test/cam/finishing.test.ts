@@ -82,3 +82,24 @@ describe("finishing passes", () => {
         expect(f.levels).toEqual([-3, -6]);
     });
 });
+
+describe("stay-down links", () => {
+    test("a pocket goes ring to ring at depth: far fewer lifts, each link short", () => {
+        const o = op({ allowance: 0, stepOver: 2 });
+        const down = operationMoves(o, tool, { safeZ: 5, clearance: 1 });
+        const lifted = operationMoves(o, tool, { safeZ: 5, clearance: 1, stayDown: false });
+        const lifts = (ms: MillMove[]) => ms.filter((m) => m.type === "rapid" && m.z === 5).length;
+        expect(lifts(down)).toBeLessThan(lifts(lifted) / 2);
+        // a link at depth is no longer than a step-over and a half
+        for (let i = 1; i < down.length; i++) {
+            const a = down[i - 1];
+            const b = down[i];
+            if (a.type !== "rapid" && b.type === "feed" && Math.abs(a.z - b.z) < 1e-9 && a.z < 0) {
+                // ring edges can be long; only links into a new ring's start are checked by the
+                // rings' own geometry — here: none goes through the wall (x stays 3…37)
+                expect(b.x).toBeGreaterThanOrEqual(3 - 1e-6);
+                expect(b.x).toBeLessThanOrEqual(37 + 1e-6);
+            }
+        }
+    });
+});

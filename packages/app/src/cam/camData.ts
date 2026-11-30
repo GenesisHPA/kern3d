@@ -130,6 +130,7 @@ export function parseMillJob(json: string | undefined): MillJob {
                 heights: {
                     safeZ: num(m.heights?.safeZ, base.machine.heights.safeZ),
                     clearance: num(m.heights?.clearance, base.machine.heights.clearance),
+                    stayDown: m.heights?.stayDown !== false,
                 },
                 width: num(m.width, base.machine.width),
                 depth: num(m.depth, base.machine.depth),

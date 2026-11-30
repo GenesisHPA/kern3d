@@ -1542,6 +1542,7 @@ export default {
         "mill.ramp": "Ramp entry",
         "mill.allowance": "Wall allowance, mm",
         "mill.finishPasses": "Finishing passes (0 — none)",
+        "mill.stayDown": "Stay down between rings (fewer air moves)",
         "mill.finishOnly": "Finishing only (the roughing is its own operation, earlier)",
         "mill.op.rough3d": "3D roughing",
         "mill.op.rough3d.hint": "Clear the material round a 3D part level by level, leaving an allowance",

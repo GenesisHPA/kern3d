@@ -57,7 +57,7 @@ describe("a part read from a solid", () => {
 
     test("the job in the shop's order: all roughing, then finishing, the outline cut out last", () => {
         const tools = defaultTools();
-        const j = jobFromSolid(readSolid(plate)!, tools);
+        const j = jobFromSolid(readSolid(plate)!, tools, 8, { face: 0 });
         expect(j.stock.bottom).toBe(-10);
         const ops = j.operations;
         expect(ops.map((o) => `${o.kind}${o.finishOnly ? "+f" : ""}`)).toEqual([
@@ -183,7 +183,7 @@ describe("broken edges", () => {
     });
 
     test("done with the 90° chamfer cutter, sunk 1 mm on the edge, after the finishing", () => {
-        const j = jobFromSolid(r, defaultTools());
+        const j = jobFromSolid(r, defaultTools(), 8, { face: 0 });
         const edge = j.operations.find((o) => o.name.startsWith("Кромка"))!;
         expect(edge.kind).toBe("engrave");
         expect(defaultTools().find((t) => t.id === edge.toolId)!.angle).toBe(90);

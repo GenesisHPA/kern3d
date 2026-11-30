@@ -314,11 +314,29 @@ export interface MadeJob {
  * The stock is the part's box with a margin round it, its top the part's top (Z 0), the part's
  * corner at (margin, margin).
  */
-export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin = 8): MadeJob {
-    const shift: [number, number, number] = [margin - r.min[0], margin - r.min[1], -r.max[2]];
+export function jobFromSolid(
+    r: SolidReading,
+    tools: readonly CamTool[],
+    margin = 8,
+    opts: {
+        /** Stock above the part's top, faced off first (mm); Z 0 is the stock's top. */
+        face?: number;
+        /**
+         * One setup (the part cut out at the end), or one side of two: A — everything from this
+         * side, the outline down to a 1 mm skin, not cut free; B — the part turned over, the rest
+         * and the cut-out.
+         */
+        setup?: "single" | "A" | "B";
+    } = {},
+): MadeJob {
+    const face = Math.max(0, opts.face ?? 0.5);
+    const setup = opts.setup ?? "single";
+    // the stock's top: the part's top plus what the facing takes
+    const topZ = r.max[2] + face;
+    const shift: [number, number, number] = [margin - r.min[0], margin - r.min[1], -topZ];
     const move = (rings: Pt[][]) =>
         rings.map((ring) => ring.map((q) => ({ x: q.x + shift[0], y: q.y + shift[1] })));
-    const thick = r.max[2] - r.min[2];
+    const thick = r.max[2] - r.min[2] + face;
     const mills = tools
         .filter((t) => t.kind === "flat" && t.diameter > 0)
         .sort((a, b) => b.diameter - a.diameter);
@@ -358,13 +376,13 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
     for (const h of r.holes) {
         const out = offsetRegion([h], 0.3).find((q) => ringArea(q) > 0);
         const probe = out?.[0];
-        let depth = 0;
+        let depth = face;
         if (probe)
             for (const l of ascending) {
                 let inside = false;
                 for (const ring of l.region) if (inRingPt(probe, ring)) inside = !inside;
                 if (inside) {
-                    depth = r.max[2] - l.z;
+                    depth = topZ - l.z;
                     break;
                 }
             }
@@ -428,9 +446,31 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
                 rings: area3d,
             });
     }
-    let above = 0;
+    // the stock's top faced off first, a cutter's radius past its edges (the largest cutter)
+    if (face > 0 && mills[0]) {
+        const w0 = r.max[0] - r.min[0] + 2 * margin;
+        const h0 = r.max[1] - r.min[1] + 2 * margin;
+        roughing.unshift({
+            ...base,
+            name: `Торцовка ${fmt(face)} мм`,
+            kind: "facing",
+            toolId: mills[0].id,
+            depth: face,
+            allowance: 0,
+            stepOver: mills[0].diameter * 0.7,
+            rings: [
+                [
+                    { x: 0, y: 0 },
+                    { x: w0, y: 0 },
+                    { x: w0, y: h0 },
+                    { x: 0, y: h0 },
+                ],
+            ],
+        });
+    }
+    let above = face;
     for (const level of r.levels) {
-        const depth = r.max[2] - level.z;
+        const depth = topZ - level.z;
         // the holes opening at this level's floor or deeper: their column above cleared with it
         let area = union(
             level.region,
@@ -443,6 +483,7 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
         if (!millFor(area)) notes.push("tooSmall");
         const rings = move(area);
         const start = above > 0 ? above : undefined;
+        // (the first level starts at the faced top)
         roughing.push({
             ...base,
             name: `Уровень −${fmt(depth)}: черновая`,
@@ -517,11 +558,11 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
         const name = c ? `Отверстие ⌀${fmt(c.d)}` : "Окно насквозь";
         // from the floor it opens at (the pocket above went down to it first)
         const at = openAt.get(h) ?? 0;
+        // cleared whole, as a pocket through — a cut round only would leave a slug to fly out
         roughing.push({
             ...base,
             name: `${name}: черновая`,
-            kind: "profile",
-            side: "inside",
+            kind: "pocket",
             toolId: tool.id,
             depth: thick + 0.3,
             startDepth: at > 0 ? at : undefined,
@@ -530,8 +571,7 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
         finishing.push({
             ...base,
             name: `${name}: чистовая`,
-            kind: "profile",
-            side: "inside",
+            kind: "pocket",
             toolId: tool.id,
             depth: thick + 0.3,
             startDepth: at > 0 ? at : undefined,
@@ -617,15 +657,15 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
         }
         if (Math.abs(tool.angle - want) > 5) notes.push("chamferAngle");
         const half = ((tool.angle > 0 ? tool.angle : 90) * Math.PI) / 360;
-        const depth = r.max[2] - e.z + e.width / Math.tan(half);
+        const depth = topZ - e.z + e.width / Math.tan(half);
         edgeOps.push({
             ...base,
-            name: `Кромка ${fmt(e.width)} × ${e.angle}° на −${fmt(r.max[2] - e.z)}`,
+            name: `Кромка ${fmt(e.width)} × ${e.angle}° на −${fmt(topZ - e.z)}`,
             kind: "engrave",
             toolId: tool.id,
             depth,
             stepDown: depth,
-            startDepth: r.max[2] - e.z,
+            startDepth: topZ - e.z,
             onSurface: true,
             ramp: false,
             allowance: 0,
@@ -635,28 +675,52 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
 
     // 4. cut free last: rough and finish its own wall, tabs holding the part
     const cutter = mills.find((t) => t.diameter <= 6) ?? mills[0];
-    const cut: Op[] = cutter
-        ? [
-              {
-                  ...base,
-                  name: "Вырезать по контуру",
-                  kind: "profile",
-                  side: "outside",
-                  toolId: cutter.id,
-                  depth: thick + 0.3,
-                  finishPasses: 1,
-                  tabs: { count: 4, width: 6, height: Math.min(1.5, thick / 3) },
-                  rings: move(r.outline),
-              },
-          ]
-        : [];
+    const cut: Op[] = !cutter
+        ? []
+        : setup === "A"
+          ? []
+          : [
+                {
+                    ...base,
+                    name: "Вырезать по контуру",
+                    kind: "profile",
+                    side: "outside",
+                    toolId: cutter.id,
+                    depth: thick + 0.3,
+                    finishPasses: 1,
+                    tabs: { count: 4, width: 6, height: Math.min(1.5, (thick - face) / 3) },
+                    rings: move(r.outline),
+                },
+            ];
+    if (cutter && setup === "A")
+        // side A: the outline's wall as deep as this side goes, a 1 mm skin left to hold the part
+        // (side B cuts through it)
+        finishing.push({
+            ...base,
+            name: "Контур детали (без отделения)",
+            kind: "profile",
+            side: "outside",
+            toolId: cutter.id,
+            depth: Math.max(0.5, thick - 1),
+            startDepth: face > 0 ? face : undefined,
+            finishPasses: 1,
+            rings: move(r.outline),
+        });
     const w = r.max[0] - r.min[0] + 2 * margin;
     const hgt = r.max[1] - r.min[1] + 2 * margin;
     return {
         shift,
         stock: { minX: 0, minY: 0, width: w, height: hgt, top: 0, bottom: -thick },
-        // roughing in its own order: each level starts where the one above it ended
-        operations: [...roughing, ...holes, ...byTool(finishing, tools), ...byTool(edgeOps), ...cut],
+        // the tool changed as seldom as can be: the largest cutter does all it can (its roughing —
+        // levels in their order, each from the one above — its holes, then its finishing), then
+        // the next smaller and on; drills after the cutters; the angled cutters on the edges; the
+        // part cut free last
+        operations: [
+            ...byTool([...roughing, ...holes.filter((o) => o.kind !== "drill"), ...finishing], tools),
+            ...holes.filter((o) => o.kind === "drill"),
+            ...byTool(edgeOps),
+            ...cut,
+        ],
         notes: [...new Set(notes)],
     };
 }
