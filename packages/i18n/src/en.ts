@@ -1564,6 +1564,8 @@ export default {
         "mill.sendStation.sent": "Sent to the machine {0} — the job is in its queue",
         "mill.fromSolid": "Read the part",
         "mill.fromSolid.done": "Part read: {0} operations. Check the cutters and feeds",
+        "mill.fromSolid.chamferTool":
+            "{0} operations. The edges need a chamfer cutter of their angle (90° for 45°): add it to the tools",
         "mill.fromSolid.sloped":
             "{0} operations. Sloped and rounded faces are not read: they need 3D machining",
         "mill.fromSolid.tooSmall":

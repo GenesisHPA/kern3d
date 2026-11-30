@@ -374,11 +374,13 @@ export class MillEditor {
         this.commit();
         PubSub.default.pub(
             "showToast",
-            (made.notes.includes("sloped")
-                ? "mill.fromSolid.sloped"
-                : made.notes.includes("tooSmall")
-                  ? "mill.fromSolid.tooSmall"
-                  : "mill.fromSolid.done") as never,
+            (made.notes.includes("noChamferTool") || made.notes.includes("chamferAngle")
+                ? "mill.fromSolid.chamferTool"
+                : made.notes.includes("sloped")
+                  ? "mill.fromSolid.sloped"
+                  : made.notes.includes("tooSmall")
+                    ? "mill.fromSolid.tooSmall"
+                    : "mill.fromSolid.done") as never,
             made.operations.length,
         );
     }

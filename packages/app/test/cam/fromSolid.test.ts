@@ -99,3 +99,96 @@ describe("a part read from a solid", () => {
         expect(c.x).toBeCloseTo(5, 6);
     });
 });
+
+describe("broken edges", () => {
+    // a block 20×20×10, its top edge chamfered 1 mm × 45° all round
+    const position: number[] = [];
+    const index: number[] = [];
+    const faces: { start: number; count: number }[] = [];
+    const quad = (q: number[][], up: boolean) => {
+        const b = position.length / 3;
+        for (const v of q) position.push(...v);
+        const start = index.length;
+        if (up) index.push(b, b + 1, b + 2, b, b + 2, b + 3);
+        else index.push(b, b + 2, b + 1, b, b + 3, b + 2);
+        faces.push({ start, count: 6 });
+    };
+    quad(
+        [
+            [1, 1, 10],
+            [19, 1, 10],
+            [19, 19, 10],
+            [1, 19, 10],
+        ],
+        true,
+    );
+    quad(
+        [
+            [0, 0, 9],
+            [20, 0, 9],
+            [19, 1, 10],
+            [1, 1, 10],
+        ],
+        true,
+    );
+    quad(
+        [
+            [20, 0, 9],
+            [20, 20, 9],
+            [19, 19, 10],
+            [19, 1, 10],
+        ],
+        true,
+    );
+    quad(
+        [
+            [20, 20, 9],
+            [0, 20, 9],
+            [1, 19, 10],
+            [19, 19, 10],
+        ],
+        true,
+    );
+    quad(
+        [
+            [0, 20, 9],
+            [0, 0, 9],
+            [1, 1, 10],
+            [1, 19, 10],
+        ],
+        true,
+    );
+    quad(
+        [
+            [0, 0, 0],
+            [20, 0, 0],
+            [20, 20, 0],
+            [0, 20, 0],
+        ],
+        false,
+    );
+    const r = readSolid({ position, index, faces })!;
+
+    test("a chamfer is an edge, not 3D: its sharp edge, width and slope", () => {
+        expect(r.other).toBe(0);
+        expect(r.edges).toHaveLength(1);
+        const e = r.edges[0];
+        expect(e.z).toBeCloseTo(10, 6);
+        expect(e.width).toBeCloseTo(1, 2);
+        expect(e.angle).toBe(45);
+        // the sharp edge: the block's outline 0…20, a closed line
+        const pts = e.lines.flat();
+        expect(Math.min(...pts.map((q) => q.x))).toBeCloseTo(0, 1);
+        expect(Math.max(...pts.map((q) => q.x))).toBeCloseTo(20, 1);
+    });
+
+    test("done with the 90° chamfer cutter, sunk 1 mm on the edge, after the finishing", () => {
+        const j = jobFromSolid(r, defaultTools());
+        const edge = j.operations.find((o) => o.name.startsWith("Кромка"))!;
+        expect(edge.kind).toBe("engrave");
+        expect(defaultTools().find((t) => t.id === edge.toolId)!.angle).toBe(90);
+        expect(edge.depth).toBeCloseTo(1, 2);
+        expect(j.operations.at(-1)!.name).toBe("Вырезать по контуру");
+        expect(j.notes).not.toContain("sloped");
+    });
+});

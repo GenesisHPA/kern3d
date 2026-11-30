@@ -117,6 +117,7 @@ export function defaultTools(): CamTool[] {
             fluteLength: 6,
             knife: defaultKnife(),
         }),
+        base(7, "Фасочная 90°", "chamfer", 6, { flutes: 2, rpm: 12000, feed: 600, stepDown: 1 }),
     ];
 }
 

@@ -40,9 +40,25 @@ export interface SolidReading {
     holes: Pt[][];
     /** The floors below the top, highest first. */
     levels: SolidLevel[];
-    /** Faces the reading leaves out: sloped or curved (need 3D machining). */
+    /** Faces the reading leaves out: sloped or curved and taller than an edge (need 3D machining). */
     other: number;
+    /**
+     * The edges broken on this side (chamfers, small rounds up to 2 mm tall — done with an angled
+     * cutter): at each height, the sharp edge's line (where the wall meets the level's plane,
+     * open or closed), the break's width across the top and its slope (degrees from horizontal).
+     */
+    edges: SolidEdge[];
 }
+
+export interface SolidEdge {
+    z: number;
+    width: number;
+    angle: number;
+    lines: Pt[][];
+}
+
+/** How tall a broken edge (chamfer, round) can be and still be one, mm. */
+const EDGE_MAX = 2.05;
 
 const SCALE = 10000;
 type IntPath = { X: number; Y: number }[];
@@ -95,12 +111,16 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
     // every triangle looking up at all (floors, slopes, domes): the part seen from above
     const seen: Pt[][] = [];
     let other = 0;
+    const edgeFaces: { zTop: number; width: number; angle: number; tris: Pt[][] }[] = [];
     for (const f of mesh.faces) {
         let nz = 0;
         let len = 0;
         let up = true;
         let upright = true;
         let zSum = 0;
+        let zLo = Infinity;
+        let zHi = -Infinity;
+        let slopeSum = 0;
         const tris: Pt[][] = [];
         for (let t = f.start; t + 2 < f.start + f.count; t += 3) {
             const a = idx[t] * 3;
@@ -128,6 +148,9 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
             nz += n3;
             len += l;
             zSum += p[a + 2] + p[b + 2] + p[c + 2];
+            zLo = Math.min(zLo, p[a + 2], p[b + 2], p[c + 2]);
+            zHi = Math.max(zHi, p[a + 2], p[b + 2], p[c + 2]);
+            slopeSum += Math.acos(Math.min(1, Math.abs(n3 / l))) * l;
             tris.push([
                 { x: p[a], y: p[a + 1] },
                 { x: p[b], y: p[b + 1] },
@@ -140,7 +163,13 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
             const list = floors.get(z) ?? [];
             list.push(...tris);
             floors.set(z, list);
-        } else if (!upright && !(nz / len < -COS_FLAT)) other++; // the bottom (facing down) is fine
+        } else if (!upright && nz > 0 && zHi - zLo <= EDGE_MAX) {
+            // a broken edge: a chamfer or a small round, done with an angled cutter
+            const angle = (90 - (slopeSum / len) * (180 / Math.PI)) | 0;
+            const slopeDeg = (slopeSum / len) * (180 / Math.PI);
+            const width = (zHi - zLo) / Math.max(0.05, Math.tan((slopeDeg * Math.PI) / 180));
+            edgeFaces.push({ zTop: zHi, width, angle: Math.round(slopeDeg) || angle, tris });
+        } else if (!upright && nz > 0) other++; // facing down: the other side's
     }
     if (floors.size === 0 && seen.length === 0) return undefined;
     const zs = [...floors.keys()].sort((a, b) => b - a);
@@ -164,7 +193,60 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
         below = union(below, regionOf.get(z)!);
         if (z < top - 0.005 && z > min[2] + 0.005) levels.unshift({ z, region: tidy(below) });
     }
-    return { min, max, outline: union(outer), holes, levels, other };
+    // the broken edges, by height and slope: their band seen from above; the sharp edge is the
+    // band's side away from the level's floor (the floor's side is where the break starts)
+    const groups = new Map<string, { zTop: number; angle: number; widths: number[]; tris: Pt[][] }>();
+    for (const e of edgeFaces) {
+        const key = `${Math.round(e.zTop * 20)}|${Math.round(e.angle / 5)}`;
+        const g = groups.get(key) ?? { zTop: e.zTop, angle: e.angle, widths: [], tris: [] };
+        g.widths.push(e.width);
+        g.tris.push(...e.tris);
+        groups.set(key, g);
+    }
+    const edges: SolidEdge[] = [];
+    for (const g of groups.values()) {
+        const band = offsetRegion(offsetRegion(union(g.tris), 0.02), -0.02);
+        const floorZ = zs.find((z) => Math.abs(z - g.zTop) <= 0.06);
+        const floor = floorZ === undefined ? [] : offsetRegion(regionOf.get(floorZ)!, 0.04);
+        const lines: Pt[][] = [];
+        for (const ring of band) {
+            const away = ring.map((q) => !floor.some((f) => inRingPt(q, f)));
+            if (away.every((x) => x)) {
+                lines.push([...ring, ring[0]]);
+                continue;
+            }
+            // open runs along the ring, away from the floor (wrapping round)
+            const n = ring.length;
+            const startAt = away.findIndex((x) => !x);
+            let run: Pt[] = [];
+            for (let i = 1; i <= n; i++) {
+                const k = (startAt + i) % n;
+                if (away[k]) run.push(ring[k]);
+                else {
+                    if (run.length >= 2) lines.push(run);
+                    run = [];
+                }
+            }
+            if (run.length >= 2) lines.push(run);
+        }
+        const widths = [...g.widths].sort((a, b) => a - b);
+        const width = widths[Math.floor(widths.length / 2)];
+        if (lines.length > 0 && width > 0.02) edges.push({ z: g.zTop, width, angle: g.angle, lines });
+    }
+    edges.sort((a, b) => b.z - a.z);
+    return { min, max, outline: union(outer), holes, levels, other, edges };
+}
+
+/** Whether a point lies in a ring (even-odd). */
+function inRingPt(p: Pt, ring: readonly Pt[]): boolean {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const a = ring[i];
+        const b = ring[j];
+        if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x)
+            inside = !inside;
+    }
+    return inside;
 }
 
 /** A ring that is a circle (within 1 %): its centre and diameter. */
@@ -190,7 +272,7 @@ export interface MadeJob {
     stock: { minX: number; minY: number; width: number; height: number; top: number; bottom: number };
     operations: Omit<CamOperation, "id">[];
     /** What the reading could not do, for a message. */
-    notes: ("sloped" | "tooSmall")[];
+    notes: ("sloped" | "tooSmall" | "noChamferTool" | "chamferAngle")[];
 }
 
 /**
@@ -220,6 +302,7 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
     const spotter = tools.find((t) => t.kind === "vbit" || t.kind === "chamfer");
     const notes: MadeJob["notes"] = [];
     if (r.other > 0) notes.push("sloped");
+    // spot drilling only before real drilling
     // the largest flat mill that fits the area (some of it left for its centre)
     const millFor = (region: Pt[][]) =>
         mills.find((t) => offsetRegion(region, -t.diameter / 2 - 0.05).length > 0) ?? undefined;
@@ -246,7 +329,9 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
     const windows: Pt[][] = [];
     for (const h of r.holes) {
         const c = circleOf(h);
-        const drill = c && drills.find((t) => Math.abs(t.diameter - c.d) <= 0.05);
+        // drilled only where the tools hold a drill of exactly its size and no cutter bores it
+        const borer0 = c && mills.find((t) => t.diameter <= c.d * 0.8 && t.diameter >= c.d * 0.3);
+        const drill = c && !borer0 && drills.find((t) => Math.abs(t.diameter - c.d) <= 0.05);
         if (c && drill) {
             const list = drillOps.get(drill.id) ?? [];
             list.push({ x: c.x + shift[0], y: c.y + shift[1] });
@@ -390,10 +475,11 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
             points,
         });
     }
-    for (const e of helixOps.values())
+    for (const e of helixOps.values()) {
+        // roughed in a helix leaving the allowance; finished round in the finishing stage
         holes.push({
             ...base,
-            name: `Отверстие ⌀${fmt(e.d)} по спирали × ${e.points.length}`,
+            name: `Отверстие ⌀${fmt(e.d)} по спирали × ${e.points.length}: черновая`,
             kind: "helix",
             toolId: e.tool.id,
             depth: thick + 0.3,
@@ -403,6 +489,46 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
             rings: [],
             points: e.points,
         });
+        finishing.push({
+            ...base,
+            name: `Отверстие ⌀${fmt(e.d)} × ${e.points.length}: чистовая`,
+            kind: "helix",
+            toolId: e.tool.id,
+            depth: thick + 0.3,
+            holeDiameter: e.d,
+            finishPasses: 1,
+            finishOnly: true,
+            rings: [],
+            points: e.points,
+        });
+    }
+
+    // the broken edges, after the finishing: an angled cutter along each sharp edge, sunk so the
+    // break is as wide as the model's (one pass; the cutter matching the slope best)
+    const angled = tools.filter((t) => t.kind === "vbit" || t.kind === "chamfer");
+    const edgeOps: Op[] = [];
+    for (const e of r.edges) {
+        const want = 2 * (90 - e.angle);
+        const tool = [...angled].sort((a, b) => Math.abs(a.angle - want) - Math.abs(b.angle - want))[0];
+        if (!tool) {
+            notes.push("noChamferTool");
+            break;
+        }
+        if (Math.abs(tool.angle - want) > 5) notes.push("chamferAngle");
+        const half = ((tool.angle > 0 ? tool.angle : 90) * Math.PI) / 360;
+        const depth = r.max[2] - e.z + e.width / Math.tan(half);
+        edgeOps.push({
+            ...base,
+            name: `Кромка ${fmt(e.width)} × ${e.angle}° на −${fmt(r.max[2] - e.z)}`,
+            kind: "engrave",
+            toolId: tool.id,
+            depth,
+            stepDown: depth,
+            ramp: false,
+            allowance: 0,
+            rings: move(e.lines),
+        });
+    }
 
     // 4. cut free last: rough and finish its own wall, tabs holding the part
     const cutter = mills.find((t) => t.diameter <= 6) ?? mills[0];
@@ -427,7 +553,7 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
         shift,
         stock: { minX: 0, minY: 0, width: w, height: hgt, top: 0, bottom: -thick },
         // roughing in its own order: each level starts where the one above it ended
-        operations: [...roughing, ...holes, ...byTool(finishing), ...cut],
+        operations: [...roughing, ...holes, ...byTool(finishing), ...byTool(edgeOps), ...cut],
         notes: [...new Set(notes)],
     };
 }

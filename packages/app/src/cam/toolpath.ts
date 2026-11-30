@@ -556,9 +556,26 @@ function facingMoves(
 function helixMoves(op: CamOperation, tool: CamTool, h: Heights, stepDown: number): MillMove[] {
     const path = new Path(h);
     const hole = op.holeDiameter ?? tool.diameter * 1.5;
-    const radius = (hole - tool.diameter) / 2;
-    if (radius <= 0.01) return [];
     const thread = op.kind === "thread";
+    const finishOnly = !thread && op.finishOnly === true;
+    // roughing leaves the allowance on the wall; the finishing takes it, round at full depth
+    const full = (hole - tool.diameter) / 2;
+    const radius = thread || finishOnly ? full : full - Math.max(0, op.allowance);
+    if (radius <= 0.01) return [];
+    if (finishOnly) {
+        const segs = Math.max(48, Math.ceil((2 * Math.PI * radius) / 0.3));
+        const reach = tool.fluteLength > 0 ? tool.fluteLength : op.depth;
+        const zs = levelsFrom(0, op.depth, reach);
+        for (const c of op.points) {
+            const ring: Pt[] = Array.from({ length: segs }, (_, i) => ({
+                x: c.x + radius * Math.cos((i / segs) * 2 * Math.PI),
+                y: c.y + radius * Math.sin((i / segs) * 2 * Math.PI),
+            }));
+            // the hole roughed already: down at the wall (the allowance only), round level by level
+            cutRing(path, oriented(ring, op.climb), zs, { ramp: false });
+        }
+        return path.moves;
+    }
     const pitch = Math.max(0.05, thread ? (op.pitch ?? 1) : stepDown);
     const segments = Math.max(24, Math.ceil((2 * Math.PI * radius) / 0.3));
     // a bore under a level already cleared starts there, not at the top

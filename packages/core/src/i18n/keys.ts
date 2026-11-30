@@ -1682,6 +1682,7 @@ export const I18N_KEYS = [
     "mill.sendStation.sent",
     "mill.fromSolid",
     "mill.fromSolid.done",
+    "mill.fromSolid.chamferTool",
     "mill.fromSolid.sloped",
     "mill.fromSolid.tooSmall",
     "mill.startDepth",
