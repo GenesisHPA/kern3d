@@ -549,7 +549,9 @@ function helixMoves(op: CamOperation, tool: CamTool, h: Heights, stepDown: numbe
     const thread = op.kind === "thread";
     const pitch = Math.max(0.05, thread ? (op.pitch ?? 1) : stepDown);
     const segments = Math.max(24, Math.ceil((2 * Math.PI * radius) / 0.3));
-    const turns = op.depth / pitch;
+    // a bore under a level already cleared starts there, not at the top
+    const start = thread ? 0 : Math.max(0, Math.min(op.startDepth ?? 0, op.depth));
+    const turns = (op.depth - start) / pitch;
     const steps = Math.ceil(turns * segments);
     for (const c of op.points) {
         const at = (a: number, z: number): [number, number, number] => [
@@ -569,10 +571,10 @@ function helixMoves(op: CamOperation, tool: CamTool, h: Heights, stepDown: numbe
             path.push("feed", c.x, c.y, end.z);
         } else {
             path.approach({ x: at(0, 0)[0], y: at(0, 0)[1] });
-            path.push("plunge", ...at(0, 0));
+            path.push("plunge", ...at(0, -start));
             for (let i = 1; i <= steps; i++) {
                 const t = i / segments;
-                path.push("feed", ...at(t * 2 * Math.PI, Math.max(-op.depth, -t * pitch)));
+                path.push("feed", ...at(t * 2 * Math.PI, Math.max(-op.depth, -start - t * pitch)));
             }
             // a full turn at the bottom: a flat floor
             for (let i = 1; i <= segments; i++)

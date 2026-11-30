@@ -289,24 +289,49 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
         });
         above = depth;
     }
+    // round holes: bored in a helix (a cutter of 30–80 % of the hole, the largest that fits)
+    // from the level they open at; the others cut round inside
+    const helixOps = new Map<string, { tool: CamTool; d: number; points: Pt[] }>();
     for (const h of openHoles) {
+        const c = circleOf(h);
+        const borer = c && mills.find((t) => t.diameter <= c.d * 0.8 && t.diameter >= c.d * 0.3);
+        if (c && borer) {
+            const key = `${borer.id}|${c.d.toFixed(2)}`;
+            const e = helixOps.get(key) ?? { tool: borer, d: c.d, points: [] };
+            e.points.push({ x: c.x + shift[0], y: c.y + shift[1] });
+            helixOps.set(key, e);
+            continue;
+        }
         const tool = millFor([h]);
         if (!tool) {
             notes.push("tooSmall");
             continue;
         }
-        const c = circleOf(h);
         ops.push({
             ...base,
             name: c ? `Отверстие ⌀${fmt(c.d)}` : "Окно насквозь",
             kind: "profile",
             side: "inside",
             toolId: tool.id,
+            // from the top: a hole narrower than the pockets' cutter was not cleared with them
             depth: thick + 0.3,
-            startDepth: above > 0 ? above : undefined,
             rings: move([h]),
         });
     }
+    for (const e of helixOps.values())
+        ops.push({
+            ...base,
+            name: `Отверстие ⌀${fmt(e.d)} по спирали × ${e.points.length}`,
+            kind: "helix",
+            toolId: e.tool.id,
+            depth: thick + 0.3,
+            holeDiameter: e.d,
+            // a gentle helix: a quarter of the cutter's diameter per turn
+            stepDown: Math.max(0.2, e.tool.diameter / 4),
+            finishPasses: 0,
+            rings: [],
+            points: e.points,
+        });
     for (const [toolId, points] of drillOps) {
         const d = tools.find((t) => t.id === toolId)!;
         ops.push({

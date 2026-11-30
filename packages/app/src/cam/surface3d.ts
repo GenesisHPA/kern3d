@@ -426,10 +426,29 @@ export function finish3d(
                         const cc = c + dc;
                         if (rr >= 0 && cc >= 0 && rr < rows && cc < cols) near[rr * cols + cc] = 1;
                     }
+    // the part's own walls and ledges (steep on the part, not on the tip's surface: a ball
+    // rounds a small ledge off, and a row would ride over it), and every tip place from which
+    // the cutter reaches one — no rows there: the waterlines take the walls and ledges
+    const partSlope = slopes(f, f.z);
+    const partSteep = Math.tan((steepDeg * Math.PI) / 180);
+    const nearWall = new Uint8Array(cols * rows);
+    const rw = Math.ceil(tool.diameter / 2 / cell);
+    for (let r = 0; r < rows; r++)
+        for (let c = 0; c < cols; c++) {
+            const k = r * cols + c;
+            if (partSlope[k] <= partSteep || f.z[k] <= f.bottom + 1e-6) continue;
+            for (let dr = -rw; dr <= rw; dr++)
+                for (let dc = -rw; dc <= rw; dc++) {
+                    if (dr * dr + dc * dc > rw * rw) continue;
+                    const rr = r + dr;
+                    const cc = c + dc;
+                    if (rr >= 0 && cc >= 0 && rr < rows && cc < cols) nearWall[rr * cols + cc] = 1;
+                }
+        }
     // rows only over the part itself (round it the walls are the waterlines' work, and the
     // ground beside the part the roughing's and the outline's)
     const shallow = (k: number) =>
-        f.z[k] > f.bottom + 1e-6 && slope[k] <= shallowTan && tips[k] >= lowest - 1e-6;
+        f.z[k] > f.bottom + 1e-6 && nearWall[k] === 0 && slope[k] <= shallowTan && tips[k] >= lowest - 1e-6;
     const cellOf = (x: number, y: number) => {
         const c = Math.max(0, Math.min(cols - 1, Math.round((x - f.minX) / cell)));
         const r = Math.max(0, Math.min(rows - 1, Math.round((y - f.minY) / cell)));
@@ -451,7 +470,7 @@ export function finish3d(
         if (last && last.type !== "rapid") {
             const d = Math.hypot(p.x - last.x, p.y - last.y);
             // a short step, and not up or down a wall (that is what the lift is for)
-            if (d <= o.stepOver * 2.5 + cell && Math.abs(p.z - last.z) <= Math.max(0.3, d * shallowTan)) {
+            if (d <= o.stepOver * 2.5 + cell && Math.abs(p.z - last.z) <= 0.1) {
                 const n = Math.max(1, Math.ceil(d / cell));
                 let high = Math.max(last.z, p.z);
                 for (let i = 1; i < n; i++) {
@@ -518,7 +537,19 @@ export function finish3d(
 
     // ---- steep: waterlines, a step down apart, only along the steep stretches
     const dz = Math.max(0.05, o.stepDown ?? o.stepOver);
-    for (const level of levelsDown(f.top, lowest, dz)) {
+    // the steps' own heights too (a ledge's top, a floor): the waterline runs exactly along them
+    const flats = new Map<number, number>();
+    for (let k = 0; k < f.z.length; k++)
+        if (f.z[k] > f.bottom + 1e-6 && partSlope[k] < 0.02) {
+            const zz = Math.round(f.z[k] * 50) / 50;
+            flats.set(zz, (flats.get(zz) ?? 0) + 1);
+        }
+    const levelsW = [...levelsDown(f.top, lowest, dz)];
+    for (const [zz, n] of flats)
+        if (n >= 20 && zz < f.top - 0.01 && zz >= lowest && !levelsW.some((l) => Math.abs(l - zz) < 0.02))
+            levelsW.push(zz);
+    levelsW.sort((a, b) => b - a);
+    for (const level of levelsW) {
         const rings = cellsRegion(f, (k) => tips[k] <= level + 1e-6);
         for (const ring of rings) {
             if (ring.length < 3) continue;
@@ -540,7 +571,7 @@ export function finish3d(
             for (const p of pts) {
                 // the wall next to this point (a cell or two outwards) is steep
                 const k = cellOf(p.x, p.y);
-                const steepHere = near[k] === 1 && slope[k] > steepTan;
+                const steepHere = near[k] === 1 && (slope[k] > steepTan || nearWall[k] === 1);
                 if (steepHere) run.push({ type: "feed", x: p.x, y: p.y, z: level });
                 else flushRun();
             }
