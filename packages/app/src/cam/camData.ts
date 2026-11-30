@@ -70,6 +70,9 @@ export function parseOperation(raw: any): CamOperation | undefined {
         climb: raw.climb !== false,
         ramp: raw.ramp === true,
         allowance: num(raw.allowance, 0),
+        finishPasses: opt(raw.finishPasses),
+        floorAllowance: opt(raw.floorAllowance),
+        springPass: raw.springPass === true ? true : undefined,
         tabs: {
             count: Math.max(0, Math.round(num(raw.tabs?.count, 0))),
             width: num(raw.tabs?.width, 4),

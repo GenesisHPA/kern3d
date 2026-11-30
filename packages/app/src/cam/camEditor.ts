@@ -701,7 +701,30 @@ export class MillEditor {
                 ),
                 row(
                     "mill.allowance",
-                    numberField(op.allowance, (v) => edit(() => (op.allowance = v))),
+                    numberField(op.allowance, (v) => edit(() => (op.allowance = Math.max(0, v))), { min: 0 }),
+                ),
+                row(
+                    "mill.finishPasses",
+                    numberField(
+                        op.finishPasses ?? 0,
+                        (v) => edit(() => (op.finishPasses = Math.max(0, Math.min(10, Math.round(v))))),
+                        { min: 0, step: 1 },
+                    ),
+                ),
+            );
+        if (!knife && (op.kind === "profile" || op.kind === "pocket") && (op.finishPasses ?? 0) > 0)
+            rows.push(
+                row(
+                    "mill.floorAllowance",
+                    numberField(
+                        op.floorAllowance ?? 0,
+                        (v) => edit(() => (op.floorAllowance = Math.max(0, v))),
+                        { min: 0 },
+                    ),
+                ),
+                row(
+                    "mill.springPass",
+                    checkbox(op.springPass === true, (v) => edit(() => (op.springPass = v || undefined))),
                 ),
             );
         if (op.kind === "profile" && !knife)
