@@ -146,10 +146,16 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
     const zs = [...floors.keys()].sort((a, b) => b - a);
     const regionOf = new Map<number, Pt[][]>();
     for (const z of zs) regionOf.set(z, tidy(union(floors.get(z)!)));
-    // the part from above: everything looking up; its holes go right through
-    const all = tidy(union(seen));
+    // the part from above: everything looking up; its holes go right through. The faces'
+    // triangles meet only roughly where curved faces join (each tessellated on its own): the
+    // gaps closed (out 0.05 mm and back), and a «hole» too small or too thin to be one — a sliver
+    // between faces — is no hole: cut through, it would go into the part
+    const all = offsetRegion(offsetRegion(union(seen), 0.05), -0.05);
     const outer = all.filter((r) => ringArea(r) > 0);
-    const holes = all.filter((r) => ringArea(r) < 0).map((r) => [...r].reverse());
+    const holes = all
+        .filter((r) => ringArea(r) < -0.5)
+        .map((r) => [...r].reverse())
+        .filter((h) => offsetRegion([h], -0.25).length > 0);
     const levels: SolidLevel[] = [];
     const top = zs[0];
     let below: Pt[][] = [];
