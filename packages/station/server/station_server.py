@@ -28,6 +28,9 @@ user (a polkit rule lets that user change the network).
     GET  /api/jobs/<id>       the program text
     POST /api/jobs            {"name", "text", "source"} → {"id"}
     DELETE /api/jobs/<id>
+    GET  /api/files           the places to open G-code from (the G-code folder, USB sticks)
+    GET  /api/files?path=…    a folder there: subfolders and G-code files (name, size, date)
+    GET  /api/files/read?path=…  one G-code file's text
     GET  /api/display         {"rotate": 0|90|180|270}
     POST /api/display         {"rotate": ...}: saved, the kiosk restarts turned
 """
@@ -415,6 +418,82 @@ def set_time(req):
 # queue comes back in the order the jobs arrived.
 
 
+# --- G-code files on the station: the station's own picker (the kiosk's system file dialog
+# closes on a double tap without handing the file over) ---
+GCODE_EXT = (".nc", ".ngc", ".gcode", ".gc", ".tap", ".txt")
+GCODE_DIR = os.path.expanduser("~/G-code")
+MAX_GCODE = 50 * 1024 * 1024
+
+
+def file_roots():
+    """The folders a pick may browse: the G-code folder, then every mounted removable drive."""
+    os.makedirs(GCODE_DIR, exist_ok=True)
+    roots = [{"name": "G-code", "path": GCODE_DIR}]
+    user = os.environ.get("USER") or os.path.basename(os.path.expanduser("~"))
+    for base in (f"/media/{user}", f"/run/media/{user}", "/media", "/mnt"):
+        try:
+            names = sorted(os.listdir(base))
+        except OSError:
+            continue
+        for name in names:
+            path = os.path.join(base, name)
+            if name in ("cdrom", user) or not os.path.ismount(path):
+                continue
+            if not any(r["path"] == path for r in roots):
+                roots.append({"name": "USB: " + name, "path": path})
+    return roots
+
+
+def _inside_roots(path):
+    real = os.path.realpath(path)
+    for root in file_roots():
+        base = os.path.realpath(root["path"])
+        if real == base or real.startswith(base + os.sep):
+            return real, root
+    return None, None
+
+
+def files_list(path):
+    real, root = _inside_roots(path)
+    if real is None or not os.path.isdir(real):
+        return None
+    dirs, files = [], []
+    try:
+        entries = sorted(os.scandir(real), key=lambda e: e.name.lower())
+    except OSError:
+        entries = []
+    for e in entries:
+        if e.name.startswith("."):
+            continue
+        try:
+            if e.is_dir():
+                dirs.append(e.name)
+            elif e.is_file() and e.name.lower().endswith(GCODE_EXT):
+                st = e.stat()
+                files.append({"name": e.name, "size": st.st_size, "mtime": int(st.st_mtime)})
+        except OSError:
+            continue
+    base = os.path.realpath(root["path"])
+    parent = os.path.dirname(real) if real != base else None
+    return {"path": real, "root": root["name"], "rootPath": base, "parent": parent, "dirs": dirs, "files": files}
+
+
+def file_read(path):
+    real, _ = _inside_roots(path)
+    if real is None or not os.path.isfile(real) or not real.lower().endswith(GCODE_EXT):
+        return None
+    if os.path.getsize(real) > MAX_GCODE:
+        return None
+    with open(real, "rb") as f:
+        data = f.read()
+    for enc in ("utf-8", "cp1251", "latin-1"):
+        try:
+            return data.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return None
+
+
 def _job_id_ok(job_id):
     return job_id.isdigit() and len(job_id) < 24
 
@@ -590,6 +669,28 @@ class Handler(SimpleHTTPRequestHandler):
             return self.reply(200, net_status())
         if self.path.startswith("/api/time"):
             return self.reply(200, time_status(with_zones="zones" in self.path))
+        if self.path == "/api/files":
+            return self.reply(200, {"roots": file_roots()})
+        if self.path.startswith("/api/files?") or self.path.startswith("/api/files/read?"):
+            from urllib.parse import parse_qs, urlsplit
+
+            q = parse_qs(urlsplit(self.path).query)
+            path = (q.get("path") or [""])[0]
+            if self.path.startswith("/api/files/read?"):
+                text = file_read(path)
+                if text is None:
+                    return self.reply(404, {"error": "no such G-code file"})
+                data = text.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return None
+            listing = files_list(path)
+            if listing is None:
+                return self.reply(404, {"error": "no such folder"})
+            return self.reply(200, listing)
         if self.path == "/api/jobs":
             return self.reply(200, jobs_list())
         if self.path.startswith("/api/jobs/"):

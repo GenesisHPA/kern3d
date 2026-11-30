@@ -7,6 +7,7 @@ import { WebSerialConnection } from "@chili3d/app/src/laser/webSerial";
 import { demoBt, serverBt } from "./btPanel";
 import { DemoGrbl, demoProgram } from "./demoGrbl";
 import { dragScroll } from "./dragScroll";
+import { demoFiles, FilePicker, serverFiles } from "./filePicker";
 import { JobStore } from "./jobStore";
 import { padCapture, padEnabled, padMap } from "./padMap";
 import { rotary } from "./rotary";
@@ -65,30 +66,22 @@ machine.onChange(() => {
     localStorage.setItem(TOOL_KEY, now);
 });
 
+/** «+ Открыть G-code»: the station's own picker (the kiosk's system dialog lost the file on a double tap). */
+let picker: FilePicker | undefined;
 function openFile() {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = ".nc,.ngc,.gcode,.gc,.tap,.txt";
-    input.multiple = true;
-    // Kept in the page until the choice is made: a detached input can be collected while the
-    // file dialog is still open (a slow touch pick in the kiosk), and its change then never fires.
-    input.style.display = "none";
-    document.body.append(input);
-    const done = () => input.remove();
-    input.addEventListener("cancel", done);
-    input.onchange = async () => {
-        try {
-            for (const file of input.files ?? []) {
-                jobs.add(file.name.replace(/\.[^.]+$/, ""), await file.text(), "file");
-                ui.toast(`📥 ${file.name}`);
-            }
-        } catch (err) {
-            ui.toast(`Не удалось открыть файл: ${err instanceof Error ? err.message : String(err)}`);
-        } finally {
-            done();
-        }
-    };
-    input.click();
+    if (!picker) {
+        const host = document.querySelector<HTMLElement>(".screen") ?? document.body;
+        picker = new FilePicker(
+            host,
+            demo ? demoFiles() : serverFiles(),
+            (name, text) => {
+                jobs.add(name.replace(/\.[^.]+$/, ""), text, "file");
+                ui.toast(`📥 ${name}`);
+            },
+            (text) => ui.toast(`⚠ ${text}`),
+        );
+    }
+    picker.open();
 }
 
 const ui = new StationUi(
