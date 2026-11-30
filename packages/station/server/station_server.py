@@ -28,6 +28,8 @@ user (a polkit rule lets that user change the network).
     GET  /api/jobs/<id>       the program text
     POST /api/jobs            {"name", "text", "source"} → {"id"}
     DELETE /api/jobs/<id>
+    (port 8765, the local network) GET /api/ping, POST /api/jobs {"name", "text"}: jobs sent from
+                              Kern3D («Отправить на станок»); nothing else is reachable there
     GET  /api/files           the places to open G-code from (the G-code folder, USB sticks)
     GET  /api/files?path=…    a folder there: subfolders and G-code files (name, size, date)
     GET  /api/files/read?path=…  one G-code file's text
@@ -41,7 +43,8 @@ import struct
 import subprocess
 import sys
 import threading
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import socket
+from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 ROTATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rotate")
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "www")
@@ -783,8 +786,96 @@ class Handler(SimpleHTTPRequestHandler):
         return self.reply(404, {"error": "unknown"})
 
 
+# ---- jobs from Kern3D on the network ---------------------------------------------------------
+#
+# A second, small server on the local network: Kern3D on a computer sends a job here
+# («Отправить на станок»), it joins the queue on the screen. Only that and a ping — the station's
+# own API (Wi-Fi, time, Bluetooth, files) stays on 127.0.0.1. Local addresses only.
+LAN_PORT = int(os.environ.get("KERN3D_STATION_LAN_PORT", "8765"))
+MAX_JOB = 50 * 1024 * 1024
+
+
+def _local_client(ip):
+    import ipaddress
+
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    if a.version == 6 and a.ipv4_mapped:
+        a = a.ipv4_mapped
+    return a.is_private or a.is_loopback or a.is_link_local
+
+
+class LanHandler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def cors(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Private-Network", "true")
+
+    def reply(self, code, body):
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.cors()
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def allowed(self):
+        if _local_client(self.client_address[0]):
+            return True
+        self.reply(403, {"error": "local network only"})
+        return False
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.cors()
+        self.end_headers()
+
+    def do_GET(self):
+        if not self.allowed():
+            return None
+        if self.path == "/api/ping":
+            return self.reply(200, {"station": "Kern3D CNC", "host": socket.gethostname(), "queue": len(jobs_list())})
+        return self.reply(404, {"error": "unknown"})
+
+    def do_POST(self):
+        if not self.allowed():
+            return None
+        if self.path != "/api/jobs":
+            return self.reply(404, {"error": "unknown"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > MAX_JOB:
+            return self.reply(413, {"error": "too big or empty"})
+        try:
+            req = json.loads(self.rfile.read(n))
+        except ValueError:
+            return self.reply(400, {"error": "bad json"})
+        text = req.get("text")
+        if not isinstance(text, str) or not text.strip():
+            return self.reply(400, {"error": "no program"})
+        job_id = job_add({"name": req.get("name", "Из Kern3D"), "text": text, "source": "network"})
+        return self.reply(200, {"id": job_id})
+
+
+def lan_server():
+    try:
+        server = ThreadingHTTPServer(("0.0.0.0", LAN_PORT), LanHandler)
+    except OSError as e:
+        print(f"Kern3D Станок: no network jobs on port {LAN_PORT}: {e}", file=sys.stderr)
+        return
+    server.daemon_threads = True
+    server.serve_forever()
+
+
 def main():
     threading.Thread(target=gamepad_reader, daemon=True).start()
+    threading.Thread(target=lan_server, daemon=True).start()
     server = ThreadingHTTPServer((BIND, PORT), Handler)
     server.daemon_threads = True
     print(f"Kern3D Станок: http://{BIND}:{PORT}/station.html, files from {ROOT}", file=sys.stderr)

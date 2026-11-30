@@ -108,7 +108,14 @@ document.addEventListener("drop", async (e) => {
     }
 });
 
-if (!demo) void jobs.restore().catch(() => {});
+if (!demo) {
+    jobs.onArrived = (name) => ui.toast(`📥 Новое задание из Kern3D: ${name}`);
+    // jobs sent from Kern3D on the network land in the stored queue: picked up every few seconds
+    void jobs
+        .restore()
+        .catch(() => {})
+        .finally(() => setInterval(() => void jobs.sync().catch(() => {}), 3000));
+}
 if (demo) {
     machine.addJob("Демо: карман 80×50", demoProgram(), "file");
     setTimeout(() => {
