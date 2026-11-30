@@ -2,7 +2,7 @@
 // See LICENSE file in the project root for full license information.
 
 import { afterAll, beforeAll, describe, expect, rs, test } from "@rstest/core";
-import { AsyncController, type INode, Result, ShapeTypes, XYZ } from "../src";
+import { AsyncController, type INode, PubSub, Result, ShapeTypes, XYZ } from "../src";
 import {
     ValueArrowPickHandler,
     type ValueArrowPickOptions,
@@ -110,6 +110,47 @@ describe("ValueArrowPickHandler", () => {
         handler.pointerMove(view, pointer(0, 300));
 
         expect(values).toEqual([0.1]);
+    });
+
+    // a fillet's radius typed during the edge pick used to go nowhere: the fillet came out at
+    // whatever the panel still held
+    test("a number typed during the pick becomes the arrow's value", () => {
+        const { handler, view, values } = scene();
+        const pub = rs.spyOn(PubSub.default, "pub").mockImplementation(() => {});
+        try {
+            const prevented = rs.fn();
+            handler.keyDown(view, { key: "3", preventDefault: prevented } as unknown as KeyboardEvent);
+            expect(prevented).toHaveBeenCalledTimes(1);
+            const call = pub.mock.calls.find((x) => x[0] === "showInput");
+            expect(call?.[1]).toBe("3");
+            const typed = call?.[2] as (text: string) => Result<string>;
+
+            expect(typed("abc").isOk).toBe(false);
+            expect(typed("0").isOk).toBe(false);
+            expect(values).toEqual([]);
+            expect(typed("3,5").isOk).toBe(true);
+            expect(values).toEqual([3.5]);
+        } finally {
+            pub.mockRestore();
+        }
+    });
+
+    test("keys that are not a number keep their pick meaning", () => {
+        const { handler, view } = scene();
+        const pub = rs.spyOn(PubSub.default, "pub").mockImplementation(() => {});
+        try {
+            const prevented = rs.fn();
+            handler.keyDown(view, { key: "a", preventDefault: prevented } as unknown as KeyboardEvent);
+            handler.keyDown(view, {
+                key: "3",
+                ctrlKey: true,
+                preventDefault: prevented,
+            } as unknown as KeyboardEvent);
+            expect(prevented).not.toHaveBeenCalled();
+            expect(pub.mock.calls.some((x) => x[0] === "showInput")).toBe(false);
+        } finally {
+            pub.mockRestore();
+        }
     });
 
     test("disposing releases the arrow meshes and the camera listener", () => {

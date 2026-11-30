@@ -4,7 +4,7 @@
 import type { IDocument } from "../document";
 import { SubshapeSelectionHandler } from "../eventHandlers/shapeSelectionEventHandler";
 import type { AsyncController } from "../foundation";
-import { PubSub } from "../foundation";
+import { PubSub, Result } from "../foundation";
 import type { I18nKeys } from "../i18n";
 import { Line, type XYZ } from "../math";
 import { type INodeFilter, type IShapeFilter, isReferenceGeometryNode } from "../selectionFilter";
@@ -27,6 +27,9 @@ import type { IStep } from "./step";
 
 /** Smallest value the drag can produce; zero-radius fillets/chamfers are invalid. */
 const MIN_DRAG_VALUE = 0.1;
+
+/** Keys that start a typed value: what the arrow would be dragged to, typed instead. */
+const TYPED_VALUE_KEYS = [".", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
 /** Where the arrow sits and which value it edits, provided by the command. */
 export interface ValueArrowData {
@@ -179,6 +182,34 @@ export class ValueArrowPickHandler extends SubshapeSelectionHandler {
             return;
         }
         super.pointerUp(view, event);
+    }
+
+    override keyDown(view: IView, event: KeyboardEvent): void {
+        if (this.handleTypedValue(view, event)) return;
+        super.keyDown(view, event);
+    }
+
+    /**
+     * A number typed during the pick is the value the arrow edits — a fillet's radius, a
+     * chamfer's length — the way a number typed over the extrude arrow is its depth. It used to
+     * go nowhere: «3» typed, Enter, and the fillet came out at the 2 the panel still held. The
+     * digit is claimed at once, since the box takes the focus as it opens and would otherwise
+     * get the digit a second time.
+     */
+    private handleTypedValue(view: IView, event: KeyboardEvent): boolean {
+        if (!TYPED_VALUE_KEYS.includes(event.key) || event.ctrlKey || event.metaKey || event.altKey)
+            return false;
+        event.preventDefault();
+        PubSub.default.pub("showInput", event.key, (text: string) => {
+            const value = Number(text.trim().replace(",", "."));
+            if (text.trim() === "" || !Number.isFinite(value) || value < MIN_DRAG_VALUE) {
+                return Result.err("error.input.invalidNumber");
+            }
+            this.callbacks.setValue(value);
+            this.refreshArrow(view);
+            return Result.ok(text);
+        });
+        return true;
     }
 
     /** Rebuilds the arrow from the live arrow data; no data (nothing picked) removes it. */
