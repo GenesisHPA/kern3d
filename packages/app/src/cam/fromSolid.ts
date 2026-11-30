@@ -517,6 +517,7 @@ export function jobFromSolid(
                 cusp: 0.05,
                 ...light(fine, 1.8),
                 band: rougher.stepDown + 0.3 + 0.2,
+                roughBefore: { diameter: rougher.diameter, allowance: 0.3, stepDown: rougher.stepDown },
                 stepOver: fine.diameter * 0.4,
                 rings: area3d,
             });

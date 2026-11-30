@@ -83,6 +83,14 @@ export function parseOperation(raw: any): CamOperation | undefined {
         onSurface: raw.onSurface === true ? true : undefined,
         cusp: opt(raw.cusp),
         band: opt(raw.band),
+        roughBefore:
+            raw.roughBefore && typeof raw.roughBefore.diameter === "number"
+                ? {
+                      diameter: raw.roughBefore.diameter,
+                      allowance: num(raw.roughBefore.allowance, 0.3),
+                      stepDown: num(raw.roughBefore.stepDown, 1),
+                  }
+                : undefined,
         tabs: {
             count: Math.max(0, Math.round(num(raw.tabs?.count, 0))),
             width: num(raw.tabs?.width, 4),

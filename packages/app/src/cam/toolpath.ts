@@ -4,7 +4,7 @@
 import { type CamTool, isKnife, knifeOf } from "./camTools";
 import { knifeCanDo, knifeLineMoves, knifeRingMoves } from "./dragKnife";
 import { intersectRegions, offsetRegion, oriented, type Pt, region, ringArea, ringLength } from "./offset";
-import { finish3d, type HeightField, rough3d, tipHeights } from "./surface3d";
+import { finish3d, type HeightField, rough3d, roughFloorOf, roughLevels, tipHeights } from "./surface3d";
 
 /**
  * 2.5D milling operations: a profile (a part cut out, on, outside or inside its outline), a
@@ -112,6 +112,8 @@ export interface CamOperation {
      */
     cusp?: number;
     band?: number;
+    /** The 3D roughing before it (its flat cutter, allowance, step down): the stock it left. */
+    roughBefore?: { diameter: number; allowance: number; stepDown: number };
     /** 3D finishing: the rows run along Y (else along X). */
     alongY?: boolean;
 }
@@ -462,7 +464,47 @@ export function operationMoves(
                 stepOver: c.stepOver,
                 maxDepth: op.depth,
                 climb: op.climb,
-                terrace: op.cusp !== undefined ? { cusp: op.cusp, band: op.band ?? 2.5 } : undefined,
+                terrace:
+                    op.cusp !== undefined
+                        ? {
+                              cusp: op.cusp,
+                              band: op.band ?? 2.5,
+                              // the stock the roughing before left (its cutter, allowance, steps)
+                              roughFloor: op.roughBefore
+                                  ? roughFloorOf(
+                                        surface,
+                                        tipHeights(
+                                            surface,
+                                            {
+                                                ...tool,
+                                                kind: "flat",
+                                                diameter: op.roughBefore.diameter,
+                                                cornerRadius: 0,
+                                                angle: 0,
+                                            },
+                                            op.roughBefore.allowance,
+                                        ),
+                                        roughLevels(
+                                            surface,
+                                            tipHeights(
+                                                surface,
+                                                {
+                                                    ...tool,
+                                                    kind: "flat",
+                                                    diameter: op.roughBefore.diameter,
+                                                    cornerRadius: 0,
+                                                    angle: 0,
+                                                },
+                                                op.roughBefore.allowance,
+                                            ),
+                                            op.roughBefore.stepDown,
+                                            op.depth,
+                                            op.rings.length > 0 ? op.rings : undefined,
+                                        ),
+                                    )
+                                  : undefined,
+                          }
+                        : undefined,
             },
             st,
             op.rings.length > 0 ? op.rings : undefined,

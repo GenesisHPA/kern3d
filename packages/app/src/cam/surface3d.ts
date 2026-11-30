@@ -258,7 +258,15 @@ export function rough3d(
          * the surface) instead of `stepDown`, and at each only the band the roughing left — where
          * the tip may now go but could not more than `band` higher.
          */
-        terrace?: { cusp: number; band: number };
+        terrace?: {
+            cusp: number;
+            band: number;
+            /**
+             * Where the roughing before it stopped at each cell (the stock left, its height): a
+             * band level cuts only where that is above it — not over what the roughing took.
+             */
+            roughFloor?: Float32Array;
+        };
     },
     stock: { minX: number; minY: number; width: number; height: number },
     /** Only here (the curved faces' area, say); the whole stock when undefined. */
@@ -282,10 +290,22 @@ export function rough3d(
     const roots: Node[] = [];
     let above: Node[] = [];
     const band = o.terrace?.band;
+    const left = o.terrace?.roughFloor;
+    // the tool's centre need only come within its radius of what is left: the cells where stock is
+    // left over the level, a radius round them
+    const reachCells = Math.ceil(tool.diameter / 2 / f.cell);
     for (const level of levelsAt) {
-        const free = cellsRegion(f, (k) =>
-            band === undefined ? tips[k] <= level + 1e-6 : tips[k] <= level + 1e-6 && tips[k] > level - band,
-        );
+        let inBand: (k: number) => boolean;
+        if (band === undefined) inBand = (k) => tips[k] <= level + 1e-6;
+        else if (!left) inBand = (k) => tips[k] <= level + 1e-6 && tips[k] > level - band;
+        else {
+            const stock = new Uint8Array(f.z.length);
+            for (let k = 0; k < stock.length; k++)
+                if (left[k] > level + 0.01 && f.z[k] < left[k] - 0.01) stock[k] = 1;
+            const near = dilate(f, stock, reachCells);
+            inBand = (k) => tips[k] <= level + 1e-6 && tips[k] > level - band && near[k] === 1;
+        }
+        const free = cellsRegion(f, inBand);
         const here = components(intersect(free, within)).map((area) => ({
             z: level,
             area,
@@ -747,4 +767,53 @@ function simplify(pts: Move3[], tol: number): Move3[] {
     }
     out.push(pts[pts.length - 1]);
     return out;
+}
+
+/** The cells within `n` cells (a disk) of a marked one. */
+function dilate(f: HeightField, marked: Uint8Array, n: number): Uint8Array {
+    const { cols, rows } = f;
+    const out = new Uint8Array(marked.length);
+    const offsets: number[][] = [];
+    for (let dr = -n; dr <= n; dr++)
+        for (let dc = -n; dc <= n; dc++) if (dr * dr + dc * dc <= n * n) offsets.push([dr, dc]);
+    for (let r = 0; r < rows; r++)
+        for (let c = 0; c < cols; c++) {
+            if (marked[r * cols + c] === 0) continue;
+            for (const [dr, dc] of offsets) {
+                const rr = r + dr;
+                const cc = c + dc;
+                if (rr >= 0 && cc >= 0 && rr < rows && cc < cols) out[rr * cols + cc] = 1;
+            }
+        }
+    return out;
+}
+
+/**
+ * Where a 3D roughing stops at each cell: the lowest of its levels the cutter (its tips, the
+ * allowance in them) gets down to there — the stock it leaves over the part.
+ */
+export function roughFloorOf(f: HeightField, tips: Float32Array, levels: readonly number[]): Float32Array {
+    const sorted = [...levels].sort((a, b) => a - b);
+    const out = new Float32Array(tips.length).fill(f.top);
+    for (let k = 0; k < tips.length; k++) {
+        // the lowest level at or above the tip's height
+        for (const l of sorted)
+            if (l >= tips[k] - 1e-6) {
+                out[k] = l;
+                break;
+            }
+    }
+    return out;
+}
+
+/** The levels a 3D roughing takes (with its flats), for the stock it leaves. */
+export function roughLevels(
+    f: HeightField,
+    tips: Float32Array,
+    stepDown: number,
+    maxDepth: number,
+    limit?: Pt[][],
+): number[] {
+    const lowest = Math.max(f.bottom, f.top - maxDepth);
+    return withFlats(f, levelsDown(f.top, lowest, stepDown), lowest, limit, tips);
 }
