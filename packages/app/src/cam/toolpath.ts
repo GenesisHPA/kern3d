@@ -82,6 +82,11 @@ export interface CamOperation {
     floorAllowance?: number;
     /** Finishing: the last wall pass once more with no material left (a spring pass). */
     springPass?: boolean;
+    /**
+     * Profile / pocket: the depth the material starts at, mm (positive) — a level under one
+     * already cleared starts there, not at the top; undefined or 0 — the top.
+     */
+    startDepth?: number;
 }
 
 export interface MillMove {
@@ -117,6 +122,12 @@ export function cutData(op: CamOperation, tool: CamTool): ResolvedCut {
         plunge: Math.max(1, op.plunge ?? tool.plunge),
         rpm: Math.max(0, op.rpm ?? tool.rpm),
     };
+}
+
+/** The pass depths from `start` (mm below the top) down to `depth`, evenly (negative Z). */
+export function levelsFrom(start: number, depth: number, stepDown: number): number[] {
+    const s = Math.max(0, Math.min(start, depth));
+    return levels(depth - s, stepDown).map((z) => z - s);
 }
 
 /** The pass depths (negative Z) from the first step down to the full depth, evenly. */
@@ -282,7 +293,12 @@ function closedRings(rings: readonly Pt[][]): Pt[][] {
 export function operationMoves(op: CamOperation, tool: CamTool, h: Heights): MillMove[] {
     if (isKnife(tool)) return knifeMoves(op, tool, h);
     const c = cutData(op, tool);
-    const zs = levels(op.depth, c.stepDown);
+    // where the material starts: a profile / pocket under a level already cleared
+    const start =
+        op.kind === "profile" || op.kind === "pocket"
+            ? Math.max(0, Math.min(op.startDepth ?? 0, op.depth))
+            : 0;
+    const zs = levelsFrom(start, op.depth, c.stepDown);
     const path = new Path(h);
     const radius = tool.diameter / 2;
     if (op.kind === "drill") {
@@ -315,7 +331,7 @@ export function operationMoves(op: CamOperation, tool: CamTool, h: Heights): Mil
     const base = region(closedRings(op.rings));
     // finishing: the roughing stops the floor allowance short, the walls are finished after
     const finish = finishing(op, tool);
-    const rough = finish ? levels(op.depth - finish.floor, c.stepDown) : zs;
+    const rough = finish ? levelsFrom(start, op.depth - finish.floor, c.stepDown) : zs;
     if (op.kind === "profile") {
         const sideOf = (allowance: number) =>
             op.side === "outside" ? radius + allowance : op.side === "inside" ? -(radius + allowance) : 0;
@@ -341,7 +357,7 @@ export function operationMoves(op: CamOperation, tool: CamTool, h: Heights): Mil
                               top: bottom + op.tabs.height,
                           }
                         : undefined;
-                cutRing(path, ring, levelsAt, { ramp, tabs });
+                cutRing(path, ring, levelsAt, { ramp, tabs, from: -start });
             }
         };
         cutRings(offsetRegion(base, sideOf(op.allowance)), rough, op.ramp);
@@ -362,7 +378,7 @@ export function operationMoves(op: CamOperation, tool: CamTool, h: Heights): Mil
     // with a floor allowance the floor is cleared once more at full depth (still off the walls)
     const clearing = finish && finish.floor > 0 ? [...rough, -op.depth] : rough;
     clearing.forEach((level, i) => {
-        const from = i === 0 ? 0 : clearing[i - 1];
+        const from = i === 0 ? -start : clearing[i - 1];
         for (const r of ordered) cutRing(path, oriented(r, op.climb), [level], { ramp: op.ramp, from });
     });
     // then the walls (and the islands' walls): light passes at full depth
@@ -415,7 +431,7 @@ export function finishing(
     const allowances = Array.from({ length: n }, (_, i) => (wall * (n - 1 - i)) / n);
     if (op.springPass) allowances.push(0);
     const reach = tool.fluteLength > 0 ? tool.fluteLength : op.depth;
-    return { floor, allowances, levels: levels(op.depth, reach) };
+    return { floor, allowances, levels: levelsFrom(op.startDepth ?? 0, op.depth, reach) };
 }
 
 /** Whether a ring of an offset result is a hole (inside another ring of it). */

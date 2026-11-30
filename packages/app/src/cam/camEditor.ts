@@ -23,6 +23,7 @@ import {
 } from "./camTools";
 import { CamView } from "./camView";
 import { knifeCanDo } from "./dragKnife";
+import { jobFromSolid, readSolid } from "./fromSolid";
 import type { Pt } from "./offset";
 import { ringArea } from "./offset";
 import { type CamOperation, OPERATION_KINDS, type OperationKind, PROFILE_SIDES } from "./toolpath";
@@ -223,6 +224,7 @@ export class MillEditor {
         if (knifeSkips > 0) this.programText += ` · ${t("mill.knife.skipped", knifeSkips)}`;
         if (p.knife) this.programText += ` · ✂ ${t("mill.knife.job")}`;
         this.showStatus();
+        this.view.setModel(this.modelForView());
         await this.view.show(this.data, p);
     }
 
@@ -317,6 +319,73 @@ export class MillEditor {
         };
         input.click();
     }
+
+    /** The body's triangles in world mm, faces as index ranges. */
+    private bodyMesh(bodyId: string) {
+        const node = this.node.document.modelManager.findNode((n) => n.id === bodyId);
+        if (!(node instanceof ShapeNode) || !node.shape.isOk) return undefined;
+        const faces = node.shape.value.mesh.faces;
+        if (!faces || faces.index.length === 0) return undefined;
+        const world = node.worldTransform();
+        const position = new Float32Array(world.ofPoints(faces.position));
+        return {
+            name: node.name,
+            position,
+            index: faces.index,
+            faces: faces.range.map((r) => ({ start: r.start, count: r.count })),
+        };
+    }
+
+    /**
+     * «Распознать деталь»: the body read as a 2.5D part — the stock set round it, a pocket per
+     * level (each from the one above), the holes through, the outline cut out with tabs.
+     */
+    private readPart(bodyId: string) {
+        const mesh = this.bodyMesh(bodyId);
+        const reading = mesh && readSolid(mesh);
+        if (!mesh || !reading) {
+            PubSub.default.pub("showToast", "mill.modelEmpty" as never);
+            return;
+        }
+        const made = jobFromSolid(reading, this.data.tools);
+        this.data.stock = made.stock;
+        this.data.model = { bodyId, shift: made.shift };
+        for (const op of made.operations) this.data.operations.push({ ...op, id: Id.generate() });
+        this.modelCache = undefined;
+        this.commit();
+        PubSub.default.pub(
+            "showToast",
+            (made.notes.includes("sloped")
+                ? "mill.fromSolid.sloped"
+                : made.notes.includes("tooSmall")
+                  ? "mill.fromSolid.tooSmall"
+                  : "mill.fromSolid.done") as never,
+            made.operations.length,
+        );
+    }
+
+    /** The job's body moved onto the stock, kept while the body's shape stays the same. */
+    private modelCache: { key: unknown; mesh: { position: Float32Array; index: Uint32Array } } | undefined;
+    private modelForView() {
+        const m = this.data.model;
+        if (!m) return undefined;
+        const node = this.node.document.modelManager.findNode((n) => n.id === m.bodyId);
+        if (!(node instanceof ShapeNode) || !node.shape.isOk) return undefined;
+        const key = `${m.shift.join(",")}|${node.worldTransform().toArray().join(",")}`;
+        if (this.modelCache?.key === key && this.modelShape === node.shape.value) return this.modelCache.mesh;
+        const mesh = this.bodyMesh(m.bodyId);
+        if (!mesh) return undefined;
+        const position = mesh.position.slice();
+        for (let i = 0; i < position.length; i += 3) {
+            position[i] += m.shift[0];
+            position[i + 1] += m.shift[1];
+            position[i + 2] += m.shift[2];
+        }
+        this.modelShape = node.shape.value;
+        this.modelCache = { key, mesh: { position, index: Uint32Array.from(mesh.index) } };
+        return this.modelCache.mesh;
+    }
+    private modelShape: unknown;
 
     private addFromModel(bodyId: string, view: ModelView) {
         const outline = bodyOutline(this.node.document, bodyId, view);
@@ -425,6 +494,7 @@ export class MillEditor {
                 el(
                     "div",
                     { className: style.buttons },
+                    button("mill.fromSolid", () => this.readPart(body)),
                     button("mill.fromModel", () => this.addFromModel(body, view)),
                 ),
             );
@@ -709,6 +779,19 @@ export class MillEditor {
                         op.finishPasses ?? 0,
                         (v) => edit(() => (op.finishPasses = Math.max(0, Math.min(10, Math.round(v))))),
                         { min: 0, step: 1 },
+                    ),
+                ),
+            );
+        if (!knife && (op.kind === "profile" || op.kind === "pocket"))
+            rows.push(
+                row(
+                    "mill.startDepth",
+                    numberField(
+                        op.startDepth ?? 0,
+                        (v) => edit(() => (op.startDepth = v > 0 ? v : undefined)),
+                        {
+                            min: 0,
+                        },
                     ),
                 ),
             );

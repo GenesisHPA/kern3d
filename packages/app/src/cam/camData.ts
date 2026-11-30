@@ -28,6 +28,8 @@ export interface MillJob {
     vfd: VfdSettings & { enabled: boolean };
     /** Shapes brought in (SVG, the model): named outlines operations take their geometry from. */
     shapes: { id: string; name: string; rings: Pt[][]; points: Pt[] }[];
+    /** The body the job was read from (shown on the stock): its id and where it was moved to. */
+    model?: { bodyId: string; shift: [number, number, number] };
 }
 
 export function defaultMillJob(): MillJob {
@@ -73,6 +75,7 @@ export function parseOperation(raw: any): CamOperation | undefined {
         finishPasses: opt(raw.finishPasses),
         floorAllowance: opt(raw.floorAllowance),
         springPass: raw.springPass === true ? true : undefined,
+        startDepth: opt(raw.startDepth),
         tabs: {
             count: Math.max(0, Math.round(num(raw.tabs?.count, 0))),
             width: num(raw.tabs?.width, 4),
@@ -137,6 +140,13 @@ export function parseMillJob(json: string | undefined): MillJob {
                       points: pts(s?.points),
                   }))
                 : [],
+            model:
+                typeof raw?.model?.bodyId === "string" &&
+                Array.isArray(raw.model.shift) &&
+                raw.model.shift.length === 3 &&
+                raw.model.shift.every((v: unknown) => typeof v === "number" && Number.isFinite(v))
+                    ? { bodyId: raw.model.bodyId, shift: raw.model.shift }
+                    : undefined,
         };
     } catch {
         return base;

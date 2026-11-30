@@ -1538,6 +1538,13 @@ export default {
         "mill.ramp": "Ramp entry",
         "mill.allowance": "Wall allowance, mm",
         "mill.finishPasses": "Finishing passes (0 — none)",
+        "mill.fromSolid": "Read the part",
+        "mill.fromSolid.done": "Part read: {0} operations. Check the cutters and feeds",
+        "mill.fromSolid.sloped":
+            "{0} operations. Sloped and rounded faces are not read: they need 3D machining",
+        "mill.fromSolid.tooSmall":
+            "{0} operations. Some places are narrower than the smallest cutter — add a smaller one",
+        "mill.startDepth": "Start at depth, mm",
         "mill.floorAllowance": "Floor allowance, mm",
         "mill.springPass": "Spring pass (the last pass again)",
         "mill.tabs.count": "Tabs",

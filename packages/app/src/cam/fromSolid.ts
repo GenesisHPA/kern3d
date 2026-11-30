@@ -1,0 +1,303 @@
+// Part of the Kern3D project (based on Chili3D), under the AGPL-3.0 License.
+// See LICENSE file in the project root for full license information.
+
+import ClipperLib from "clipper-lib";
+import type { CamTool } from "./camTools";
+import { offsetRegion, type Pt, ringArea } from "./offset";
+import type { CamOperation } from "./toolpath";
+
+/**
+ * A solid read as a 2.5D part, the way a milling job is made from a model: the faces looking
+ * straight up are the floors (the top, the steps, the pockets' bottoms); sliced at each floor's
+ * height, the part is areas of constant depth. Going down level by level, each level's area —
+ * everything at that height or lower, open steps let out past the part's edge — is a pocket
+ * from the level above to this one; the holes right through and the outline are cut through the
+ * whole thickness. Faces that are neither flat nor upright (slopes, fillets) are noted: those
+ * need 3D machining.
+ */
+
+/** The solid's triangles in world mm, grouped by face (the ranges index into `index`). */
+export interface SolidMesh {
+    position: ArrayLike<number>;
+    index: ArrayLike<number>;
+    faces: { start: number; count: number }[];
+}
+
+export interface SolidLevel {
+    /** Height of the floor, mm, in the model (world Z). */
+    z: number;
+    /** Everything at that height or lower (the part's outline, holes as islands-to-cut). */
+    region: Pt[][];
+}
+
+export interface SolidReading {
+    /** The part's box in the model (world mm). */
+    min: [number, number, number];
+    max: [number, number, number];
+    /** The part seen from above: outer outline(s) and the holes through, as a region. */
+    outline: Pt[][];
+    /** Holes right through (rings). */
+    holes: Pt[][];
+    /** The floors below the top, highest first. */
+    levels: SolidLevel[];
+    /** Faces the reading leaves out: sloped or curved (need 3D machining). */
+    other: number;
+}
+
+const SCALE = 10000;
+type IntPath = { X: number; Y: number }[];
+const toInt = (rings: readonly Pt[][]): IntPath[] =>
+    rings
+        .filter((r) => r.length >= 3)
+        .map((r) => r.map((p) => ({ X: Math.round(p.x * SCALE), Y: Math.round(p.y * SCALE) })));
+const fromInt = (paths: IntPath[]): Pt[][] =>
+    paths.map((r) => r.map((p) => ({ x: p.X / SCALE, y: p.Y / SCALE })));
+
+function boolean(a: readonly Pt[][], b: readonly Pt[][], type: number): Pt[][] {
+    const c = new ClipperLib.Clipper();
+    c.AddPaths(toInt(a), ClipperLib.PolyType.ptSubject, true);
+    if (b.length > 0) c.AddPaths(toInt(b), ClipperLib.PolyType.ptClip, true);
+    const out: IntPath[] = [];
+    c.Execute(type, out, ClipperLib.PolyFillType.pftNonZero, ClipperLib.PolyFillType.pftNonZero);
+    return fromInt(out);
+}
+
+/** The union of rings (any orientation counts as inside). */
+export function union(rings: readonly Pt[][], more: readonly Pt[][] = []): Pt[][] {
+    return boolean(rings, more, ClipperLib.ClipType.ctUnion);
+}
+
+/** `a` without `b`. */
+export function difference(a: readonly Pt[][], b: readonly Pt[][]): Pt[][] {
+    return boolean(a, b, ClipperLib.ClipType.ctDifference);
+}
+
+/** Closes hairline gaps between faces' triangles (and drops slivers): out a touch and back. */
+const tidy = (rings: Pt[][]) => offsetRegion(offsetRegion(rings, 0.002), -0.002);
+
+const COS_FLAT = 0.9995; // a normal within ~1.8° of +Z is a floor
+const SIN_UPRIGHT = 0.02; // and within ~1.1° of horizontal a wall
+
+/** Reads a solid's triangles as a 2.5D part (see the file's comment). */
+export function readSolid(mesh: SolidMesh): SolidReading | undefined {
+    const p = mesh.position;
+    const idx = mesh.index;
+    const min: [number, number, number] = [Infinity, Infinity, Infinity];
+    const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < p.length; i += 3)
+        for (let k = 0; k < 3; k++) {
+            min[k] = Math.min(min[k], p[i + k]);
+            max[k] = Math.max(max[k], p[i + k]);
+        }
+    if (!Number.isFinite(min[0])) return undefined;
+    // floors by their height (to 0.01 mm): their triangles seen from above
+    const floors = new Map<number, Pt[][]>();
+    let other = 0;
+    for (const f of mesh.faces) {
+        let nz = 0;
+        let len = 0;
+        let up = true;
+        let upright = true;
+        let zSum = 0;
+        const tris: Pt[][] = [];
+        for (let t = f.start; t + 2 < f.start + f.count; t += 3) {
+            const a = idx[t] * 3;
+            const b = idx[t + 1] * 3;
+            const c = idx[t + 2] * 3;
+            const ux = p[b] - p[a];
+            const uy = p[b + 1] - p[a + 1];
+            const uz = p[b + 2] - p[a + 2];
+            const vx = p[c] - p[a];
+            const vy = p[c + 1] - p[a + 1];
+            const vz = p[c + 2] - p[a + 2];
+            const nx = uy * vz - uz * vy;
+            const ny = uz * vx - ux * vz;
+            const n3 = ux * vy - uy * vx;
+            const l = Math.hypot(nx, ny, n3);
+            if (l < 1e-12) continue;
+            if (n3 / l < COS_FLAT) up = false;
+            if (Math.abs(n3 / l) > SIN_UPRIGHT) upright = false;
+            nz += n3;
+            len += l;
+            zSum += p[a + 2] + p[b + 2] + p[c + 2];
+            tris.push([
+                { x: p[a], y: p[a + 1] },
+                { x: p[b], y: p[b + 1] },
+                { x: p[c], y: p[c + 1] },
+            ]);
+        }
+        if (tris.length === 0) continue;
+        if (up && nz > 0) {
+            const z = Math.round((zSum / (tris.length * 3)) * 100) / 100;
+            const list = floors.get(z) ?? [];
+            list.push(...tris);
+            floors.set(z, list);
+        } else if (!upright && !(nz / len < -COS_FLAT)) other++; // the bottom (facing down) is fine
+    }
+    if (floors.size === 0) return undefined;
+    const zs = [...floors.keys()].sort((a, b) => b - a);
+    const regionOf = new Map<number, Pt[][]>();
+    for (const z of zs) regionOf.set(z, tidy(union(floors.get(z)!)));
+    // the part from above: all the floors together; its holes go right through
+    const all = tidy(union(zs.flatMap((z) => regionOf.get(z)!)));
+    const outer = all.filter((r) => ringArea(r) > 0);
+    const holes = all.filter((r) => ringArea(r) < 0).map((r) => [...r].reverse());
+    const levels: SolidLevel[] = [];
+    const top = zs[0];
+    let below: Pt[][] = [];
+    // from the bottom up: each level is its own floors and everything lower
+    for (const z of [...zs].reverse()) {
+        below = union(below, regionOf.get(z)!);
+        if (z < top - 0.005 && z > min[2] + 0.005) levels.unshift({ z, region: tidy(below) });
+    }
+    return { min, max, outline: union(outer), holes, levels, other };
+}
+
+/** A ring that is a circle (within 1 %): its centre and diameter. */
+export function circleOf(ring: readonly Pt[]): { x: number; y: number; d: number } | undefined {
+    if (ring.length < 8) return undefined;
+    let cx = 0;
+    let cy = 0;
+    for (const q of ring) {
+        cx += q.x;
+        cy += q.y;
+    }
+    cx /= ring.length;
+    cy /= ring.length;
+    const rs = ring.map((q) => Math.hypot(q.x - cx, q.y - cy));
+    const r = rs.reduce((a, b) => a + b, 0) / rs.length;
+    if (r <= 0 || rs.some((x) => Math.abs(x - r) > r * 0.01 + 0.01)) return undefined;
+    return { x: cx, y: cy, d: 2 * r };
+}
+
+export interface MadeJob {
+    /** Where the model's point (x, y, z) lands in the job: (x + dx, y + dy, z + dz). */
+    shift: [number, number, number];
+    stock: { minX: number; minY: number; width: number; height: number; top: number; bottom: number };
+    operations: Omit<CamOperation, "id">[];
+    /** What the reading could not do, for a message. */
+    notes: ("sloped" | "tooSmall")[];
+}
+
+/**
+ * The operations for a part read from a solid: a pocket per level (from the level above, the
+ * open sides let out past the part's edge), the holes through — drilled where a drill of their
+ * size exists, else cut round inside — and the outline cut out with tabs. The stock is the
+ * part's box with a margin round it, its top the part's top (Z 0), the part's corner at
+ * (margin, margin).
+ */
+export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin = 8): MadeJob {
+    const shift: [number, number, number] = [margin - r.min[0], margin - r.min[1], -r.max[2]];
+    const move = (rings: Pt[][]) =>
+        rings.map((ring) => ring.map((q) => ({ x: q.x + shift[0], y: q.y + shift[1] })));
+    const thick = r.max[2] - r.min[2];
+    const mills = tools
+        .filter((t) => t.kind === "flat" && t.diameter > 0)
+        .sort((a, b) => b.diameter - a.diameter);
+    const drills = tools.filter((t) => t.kind === "drill");
+    const notes: MadeJob["notes"] = [];
+    if (r.other > 0) notes.push("sloped");
+    // the largest flat mill that fits the area (some of it left for its centre)
+    const millFor = (region: Pt[][]) =>
+        mills.find((t) => offsetRegion(region, -t.diameter / 2 - 0.05).length > 0) ?? undefined;
+    const base = {
+        side: "outside" as const,
+        climb: true,
+        ramp: true,
+        allowance: 0.2,
+        tabs: { count: 0, width: 6, height: 1.5 },
+        peck: 0,
+        points: [] as Pt[],
+        finishPasses: 1,
+    };
+    const ops: Omit<CamOperation, "id">[] = [];
+    const drilled: Pt[][] = [];
+    const drillOps = new Map<string, Pt[]>();
+    for (const h of r.holes) {
+        const c = circleOf(h);
+        const drill = c && drills.find((t) => Math.abs(t.diameter - c.d) <= 0.05);
+        if (c && drill) {
+            drilled.push(h);
+            const list = drillOps.get(drill.id) ?? [];
+            list.push({ x: c.x + shift[0], y: c.y + shift[1] });
+            drillOps.set(drill.id, list);
+        }
+    }
+    // the other holes are cleared with the pockets (from the top down to the lowest level)
+    const openHoles = r.holes.filter((h) => !drilled.includes(h));
+    let above = 0;
+    for (const level of r.levels) {
+        const depth = r.max[2] - level.z;
+        let area = union(level.region, openHoles);
+        // an open step: let it out past the part's edge, so the tool runs off the side
+        const tool = millFor(area) ?? mills[0];
+        if (!tool) break;
+        area = union(area, difference(offsetRegion(area, tool.diameter * 1.2), r.outline));
+        if (!millFor(area)) notes.push("tooSmall");
+        ops.push({
+            ...base,
+            name: `Уровень −${fmt(depth)}`,
+            kind: "pocket",
+            toolId: tool.id,
+            depth,
+            startDepth: above > 0 ? above : undefined,
+            floorAllowance: 0.2,
+            rings: move(area),
+        });
+        above = depth;
+    }
+    for (const h of openHoles) {
+        const tool = millFor([h]);
+        if (!tool) {
+            notes.push("tooSmall");
+            continue;
+        }
+        const c = circleOf(h);
+        ops.push({
+            ...base,
+            name: c ? `Отверстие ⌀${fmt(c.d)}` : "Окно насквозь",
+            kind: "profile",
+            side: "inside",
+            toolId: tool.id,
+            depth: thick + 0.3,
+            startDepth: above > 0 ? above : undefined,
+            rings: move([h]),
+        });
+    }
+    for (const [toolId, points] of drillOps) {
+        const d = tools.find((t) => t.id === toolId)!;
+        ops.push({
+            ...base,
+            name: `Сверление ⌀${fmt(d.diameter)} × ${points.length}`,
+            kind: "drill",
+            toolId,
+            depth: thick + 0.5,
+            peck: d.diameter,
+            finishPasses: 0,
+            rings: [],
+            points,
+        });
+    }
+    const cutter = mills.find((t) => t.diameter <= 6) ?? mills[0];
+    if (cutter)
+        ops.push({
+            ...base,
+            name: "Вырезать по контуру",
+            kind: "profile",
+            side: "outside",
+            toolId: cutter.id,
+            depth: thick + 0.3,
+            tabs: { count: 4, width: 6, height: Math.min(1.5, thick / 3) },
+            rings: move(r.outline),
+        });
+    const w = r.max[0] - r.min[0] + 2 * margin;
+    const hgt = r.max[1] - r.min[1] + 2 * margin;
+    return {
+        shift,
+        stock: { minX: 0, minY: 0, width: w, height: hgt, top: 0, bottom: -thick },
+        operations: ops,
+        notes: [...new Set(notes)],
+    };
+}
+
+const fmt = (v: number) => String(Math.round(v * 100) / 100).replace(".", ",");

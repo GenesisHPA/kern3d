@@ -93,6 +93,13 @@ export class CamView {
     sketchVisible = true;
     private sim?: MillSimulation;
     private moves: Entry[] = [];
+    /** The part the job was read from, in the job's coordinates: drawn see-through on the stock. */
+    private model?: { position: Float32Array; index: Uint32Array };
+
+    /** The body to show on the stock (or none); takes effect at the next `show`. */
+    setModel(model: { position: Float32Array; index: Uint32Array } | undefined) {
+        this.model = model;
+    }
     private frame = 0;
     private view = { yaw: -0.6, pitch: 0.75, zoom: 1, panX: 0, panY: 0 };
     private goal = { yaw: -0.6, pitch: 0.75, zoom: 1, panX: 0, panY: 0 };
@@ -404,6 +411,30 @@ export class CamView {
         world.add(axes);
         this.applyHeights(true);
 
+        if (this.model) {
+            const g = new THREE.BufferGeometry();
+            g.setAttribute("position", new THREE.BufferAttribute(this.model.position, 3));
+            g.setIndex(new THREE.BufferAttribute(this.model.index, 1));
+            g.computeVertexNormals();
+            const part = new THREE.Mesh(
+                g,
+                new THREE.MeshStandardMaterial({
+                    color: 0x7fb2ff,
+                    transparent: true,
+                    opacity: 0.22,
+                    depthWrite: false,
+                    roughness: 0.6,
+                }),
+            );
+            part.renderOrder = 3;
+            world.add(part);
+            const edges = new THREE.LineSegments(
+                new THREE.EdgesGeometry(g, 25),
+                new THREE.LineBasicMaterial({ color: 0x9cc6ff, transparent: true, opacity: 0.9 }),
+            );
+            edges.renderOrder = 4;
+            world.add(edges);
+        }
         this.buildSketch(world, job);
         this.buildPaths(world);
         this.buildKnifeCuts(world, program, job.stock.top);
