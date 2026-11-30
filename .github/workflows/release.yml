@@ -76,6 +76,10 @@ jobs:
                   cat latest.yml latest-arm64.yml
                   grep -q "^path: Kern3D-Setup.exe$" latest.yml || { echo "::error::latest.yml does not point at Kern3D-Setup.exe"; exit 1; }
                   grep -q "^path: Kern3D-Setup-arm64.exe$" latest-arm64.yml || { echo "::error::latest-arm64.yml does not point at Kern3D-Setup-arm64.exe"; exit 1; }
+                  # one file per feed, as the feeds of the earlier releases
+                  for y in latest.yml latest-arm64.yml; do
+                      [ "$(grep -c -- "- url:" "$y")" = 1 ] || { echo "::error::$y lists more than one file"; exit 1; }
+                  done
                   x64zip="$(unzip -l Kern3D-win-x64.zip)"; arm64zip="$(unzip -l Kern3D-win-arm64.zip)"
                   if grep -q "Uninstall" <<<"$x64zip"; then echo "::error::zip has an uninstaller"; exit 1; fi
                   grep -q "Kern3D.exe" <<<"$arm64zip" || { echo "::error::arm64 zip has no Kern3D.exe"; exit 1; }
@@ -159,6 +163,9 @@ jobs:
                   cat latest-linux.yml latest-linux-arm64.yml
                   grep -q "^path: Kern3D-x86_64.AppImage$" latest-linux.yml || { echo "::error::latest-linux.yml does not point at Kern3D-x86_64.AppImage"; exit 1; }
                   grep -q "^path: Kern3D-aarch64.AppImage$" latest-linux-arm64.yml || { echo "::error::latest-linux-arm64.yml does not point at Kern3D-aarch64.AppImage"; exit 1; }
+                  for y in latest-linux.yml latest-linux-arm64.yml; do
+                      [ "$(grep -c -- "- url:" "$y")" = 1 ] || { echo "::error::$y lists more than one file"; exit 1; }
+                  done
                   # the AppImage and the tar.gz must not carry package-type (deb/rpm updater)
                   ./Kern3D-x86_64.AppImage --appimage-extract >/dev/null
                   [ ! -e squashfs-root/resources/package-type ] || { echo "::error::package-type in the AppImage"; exit 1; }
