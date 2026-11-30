@@ -51,11 +51,14 @@ export class PointSnapEventHandler extends SnapEventHandler<PointSnapData> {
 
     protected getPointFromInput(view: IView, text: string): SnapResult {
         const { values, absolute } = parseDimensionInput(text);
-        const refPoint = this.getRefPoint() ?? XYZ.zero;
+        const reference = this.getRefPoint();
+        const refPoint = reference ?? XYZ.zero;
         const result: SnapResult = { point: refPoint, view, shapes: [], type: "input" };
 
         if (absolute) {
             result.point = new XYZ({ x: values[0], y: values[1], z: values[2] });
+        } else if (reference === undefined && values.length > 1) {
+            result.point = this.pointOnPlane(view, values);
         } else if (values.length === 1 && this._snaped?.point) {
             result.point = this.calculatePointFromDistance(refPoint, values[0]);
         } else if (values.length > 1) {
@@ -63,6 +66,20 @@ export class PointSnapEventHandler extends SnapEventHandler<PointSnapData> {
         }
 
         return result;
+    }
+
+    /**
+     * The first point of a shape, typed: there is nothing to measure an offset from, so the
+     * numbers are coordinates on the plane (X, Y — or X, Y and the height off it) from its
+     * origin, signs as typed. Read as offsets they took the side the pointer happened to stand
+     * on, which put a centre typed «30,-20» at +20.
+     */
+    private pointOnPlane(view: IView, values: number[]): XYZ {
+        const plane = this.data.plane?.() ?? view.workplane;
+        return plane.origin
+            .add(plane.xvec.multiply(values[0]))
+            .add(plane.yvec.multiply(values[1]))
+            .add(plane.normal.multiply(values[2] ?? 0));
     }
 
     private calculatePointFromDistance(refPoint: XYZ, distance: number): XYZ {
@@ -88,7 +105,7 @@ export class PointSnapEventHandler extends SnapEventHandler<PointSnapData> {
         if (absolute && values.length !== 3) return "error.input.threeNumberCanBeInput";
         if (!this.isValidDimension(dimension)) return "error.input.unsupportedInputs";
         if (this.hasInvalidNumbers(values)) return "error.input.invalidNumber";
-        if (this.requiresThreeNumbers(values)) return "error.input.threeNumberCanBeInput";
+        if (this.requiresCoordinates(values)) return "error.input.typeCoordinates";
         if (this.isInvalidSingleNumber(values)) return "error.input.cannotInputANumber";
 
         return undefined;
@@ -102,9 +119,10 @@ export class PointSnapEventHandler extends SnapEventHandler<PointSnapData> {
         return dims.some(Number.isNaN);
     }
 
-    private requiresThreeNumbers(dims: number[]): boolean {
+    /** With no point to measure from, a lone number has no direction to go in. */
+    private requiresCoordinates(dims: number[]): boolean {
         const refPoint = this.getRefPoint();
-        return refPoint === undefined && dims.length !== 3;
+        return refPoint === undefined && dims.length < 2;
     }
 
     private isInvalidSingleNumber(dims: number[]): boolean {

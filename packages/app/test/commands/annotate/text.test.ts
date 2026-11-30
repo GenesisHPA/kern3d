@@ -101,9 +101,10 @@ describe("TextAnnotationCommand", () => {
                 const handler = new SnapPointPlaneEventHandler(new TestDocument(), controller, data);
                 expect((handler as any).inputError("10,20,30")).toBeUndefined();
                 expect((handler as any).inputError("#10,20,30")).toBeUndefined();
-                // the pick has no refPoint, so two numbers cannot be placed — the same answer
-                // the dimension commands' position pick gives, not "unsupportedInputs"
-                expect((handler as any).inputError("10,20")).toBe("error.input.threeNumberCanBeInput");
+                // the pick has no refPoint: two numbers are X, Y on its plane, a lone one has no
+                // direction to go in
+                expect((handler as any).inputError("10,20")).toBeUndefined();
+                expect((handler as any).inputError("10")).toBe("error.input.typeCoordinates");
             } finally {
                 controller.dispose();
             }

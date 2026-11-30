@@ -560,6 +560,7 @@ export const I18N_KEYS = [
     "error.input.emptyText",
     "error.input.invalidNumber",
     "error.input.threeNumberCanBeInput",
+    "error.input.typeCoordinates",
     "error.input.unsupportedInputs",
     "error.select.twoEdges",
     "feature.chamfer.mode",

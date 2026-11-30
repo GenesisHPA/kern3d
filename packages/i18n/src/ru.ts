@@ -542,6 +542,7 @@ export default {
         "error.input.emptyText": "Введите текст",
         "error.input.invalidNumber": "Введите число (несколько чисел — через запятую)",
         "error.input.threeNumberCanBeInput": "Не заполнена контрольная точка, можно ввести только 3 числа",
+        "error.input.typeCoordinates": "Введите координаты через запятую: X, Y (или X, Y, Z)",
         "error.input.unsupportedInputs": "Слишком много чисел",
         "error.select.twoEdges": "Пожалуйста, выберите две смежные грани",
         "feature.chamfer.mode": "Режим",

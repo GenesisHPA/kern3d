@@ -458,6 +458,58 @@ describe("PointSnapEventHandler — getPointFromInput", () => {
         expect(result.point!.y).toBeCloseTo(expected.y, 5);
     });
 
+    // the first point of a shape has nothing to measure from: the numbers are coordinates on
+    // the plane, signs as typed, whichever side the pointer stands on («30,-20» used to land at
+    // +20 with the pointer below the axis)
+    const firstPointCases: [label: string, text: string, snaped: XYZ, expected: XYZ][] = [
+        [
+            "pointer below the axis",
+            "30,-20",
+            new XYZ({ x: 10, y: -10, z: 0 }),
+            new XYZ({ x: 30, y: -20, z: 0 }),
+        ],
+        [
+            "pointer above the axis",
+            "30,-20",
+            new XYZ({ x: 10, y: 10, z: 0 }),
+            new XYZ({ x: 30, y: -20, z: 0 }),
+        ],
+        [
+            "pointer behind, three numbers",
+            "30,20,5",
+            new XYZ({ x: -10, y: -10, z: 0 }),
+            new XYZ({ x: 30, y: 20, z: 5 }),
+        ],
+    ];
+
+    test.each(
+        firstPointCases,
+    )("should read a first point as plane coordinates, %s", (_label, text, snaped, expected) => {
+        const handler = new PointSnapEventHandler(document, controller, { dimension: 0b111 });
+        const view = createHandlerMockView({ workplane: Plane.XY });
+        (handler as unknown as { _snaped: { point: XYZ } })._snaped = { point: snaped };
+
+        const result = handler["getPointFromInput"](view, text);
+
+        expect(result.point!.x).toBeCloseTo(expected.x, 5);
+        expect(result.point!.y).toBeCloseTo(expected.y, 5);
+        expect(result.point!.z).toBeCloseTo(expected.z, 5);
+    });
+
+    test("should read a first point from the plane's own origin", () => {
+        const sketchPlane = new Plane({
+            origin: new XYZ({ x: 0, y: 0, z: 15 }),
+            normal: XYZ.unitZ,
+            xvec: XYZ.unitX,
+        });
+        const handler = new PointSnapEventHandler(document, controller, {
+            dimension: 0b111,
+            plane: () => sketchPlane,
+        });
+        const result = handler["getPointFromInput"](createHandlerMockView({ workplane: Plane.XY }), "30,-20");
+        expect([result.point!.x, result.point!.y, result.point!.z]).toEqual([30, -20, 15]);
+    });
+
     test("should calculate point from single distance along snapped direction", () => {
         // Set up handler with a snapped point
         const handler = new PointSnapEventHandler(document, controller, {
@@ -521,12 +573,20 @@ describe("PointSnapEventHandler — inputError", () => {
         expect(handler["inputError"]("abc,def")).toBe("error.input.invalidNumber");
     });
 
-    test("should return error when no refPoint and input has not 3 numbers", () => {
+    test("should return error when no refPoint and a lone number is typed", () => {
         const handler = new PointSnapEventHandler(document, controller, {
             dimension: 0b111, // Allow D1
         });
-        // Input "10" is valid D1 dimension, but requiresThreeNumbers triggers because refPoint is undefined
-        expect(handler["inputError"]("10")).toBe("error.input.threeNumberCanBeInput");
+        // Input "10" is valid D1 dimension, but with no refPoint it has no direction to go in
+        expect(handler["inputError"]("10")).toBe("error.input.typeCoordinates");
+    });
+
+    test("should take two or three coordinates when there is no refPoint", () => {
+        const handler = new PointSnapEventHandler(document, controller, {
+            dimension: 0b111,
+        });
+        expect(handler["inputError"]("30,-20")).toBeUndefined();
+        expect(handler["inputError"]("30,-20,5")).toBeUndefined();
     });
 
     test("should return error for single number when snapped equals refPoint", () => {

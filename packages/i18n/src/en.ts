@@ -599,6 +599,7 @@ export default {
         "error.input.emptyText": "Enter some text",
         "error.input.invalidNumber": "Please enter a valid number, separated by ,",
         "error.input.threeNumberCanBeInput": "Reference point is empty, only 3 numbers can be entered",
+        "error.input.typeCoordinates": "Type the coordinates separated by commas: X, Y (or X, Y, Z)",
         "error.input.unsupportedInputs": "Exceeds the maximum number of inputs",
         "error.select.twoEdges": "Please select two adjacent edges",
         "feature.chamfer.mode": "Mode",
