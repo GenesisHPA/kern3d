@@ -344,6 +344,8 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
 
     mouseWheel(view: IView, event: WheelEvent): void {
         view.update();
+        // the fields stand on the shape, so a zoom moves them with it
+        if (this.fieldsShown) this.applyFields(view);
     }
 
     keyDown(view: IView, event: KeyboardEvent): void {
