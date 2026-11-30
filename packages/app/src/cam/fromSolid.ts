@@ -113,6 +113,14 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
             max[k] = Math.max(max[k], p[i + k]);
         }
     if (!Number.isFinite(min[0])) return undefined;
+    // the part's top seen from above (every face, the highest wins): a face lower than the top
+    // over it is covered — a shelf under an overhang is no level to mill down to from above
+    const topOf = topMap(p, idx, min, max);
+    const covered = (tri: Pt[], z: number) => {
+        const cx = (tri[0].x + tri[1].x + tri[2].x) / 3;
+        const cy = (tri[0].y + tri[1].y + tri[2].y) / 3;
+        return topOf.at(cx, cy) > z + 0.05;
+    };
     // floors by their height (to 0.01 mm): their triangles seen from above
     const floors = new Map<number, Pt[][]>();
     // every triangle looking up at all (floors, slopes, domes): the part seen from above
@@ -173,8 +181,10 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
         if (tris.length === 0) continue;
         if (up && nz > 0) {
             const z = Math.round((zSum / (tris.length * 3)) * 100) / 100;
+            const visible = tris.filter((tri) => !covered(tri, z));
+            if (visible.length === 0) continue;
             const list = floors.get(z) ?? [];
-            list.push(...tris);
+            list.push(...visible);
             floors.set(z, list);
         } else if (!upright && nz > 0) {
             const span = zHi - zLo;
@@ -781,3 +791,61 @@ function byTool<T extends { toolId: string }>(ops: T[], tools?: readonly CamTool
 }
 
 const fmt = (v: number) => String(Math.round(v * 100) / 100).replace(".", ",");
+
+/**
+ * The highest point of the part over each cell (every triangle not seen edge-on rasterised, the
+ * highest wins), sampled at a point.
+ */
+function topMap(
+    p: ArrayLike<number>,
+    idx: ArrayLike<number>,
+    min: [number, number, number],
+    max: [number, number, number],
+): { at(x: number, y: number): number } {
+    const w = max[0] - min[0];
+    const h = max[1] - min[1];
+    const cell = Math.max(0.2, Math.sqrt((w * h) / 400_000));
+    const cols = Math.ceil(w / cell) + 2;
+    const rows = Math.ceil(h / cell) + 2;
+    const z = new Float32Array(cols * rows).fill(-Infinity);
+    for (let t = 0; t + 2 < idx.length; t += 3) {
+        const a = idx[t] * 3;
+        const b = idx[t + 1] * 3;
+        const c = idx[t + 2] * 3;
+        const ax = p[a],
+            ay = p[a + 1],
+            bx = p[b],
+            by = p[b + 1],
+            cx = p[c],
+            cy = p[c + 1];
+        const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+        if (Math.abs(det) < 1e-12) continue;
+        const c0 = Math.max(0, Math.ceil((Math.min(ax, bx, cx) - min[0]) / cell));
+        const c1 = Math.min(cols - 1, Math.floor((Math.max(ax, bx, cx) - min[0]) / cell));
+        const r0 = Math.max(0, Math.ceil((Math.min(ay, by, cy) - min[1]) / cell));
+        const r1 = Math.min(rows - 1, Math.floor((Math.max(ay, by, cy) - min[1]) / cell));
+        for (let r = r0; r <= r1; r++) {
+            const y = min[1] + r * cell;
+            for (let col = c0; col <= c1; col++) {
+                const x = min[0] + col * cell;
+                const l1 = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / det;
+                const l2 = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / det;
+                const l3 = 1 - l1 - l2;
+                if (l1 < -1e-9 || l2 < -1e-9 || l3 < -1e-9) continue;
+                const zz = l1 * p[a + 2] + l2 * p[b + 2] + l3 * p[c + 2];
+                const k = r * cols + col;
+                if (zz > z[k]) z[k] = zz;
+            }
+        }
+    }
+    return {
+        at(x: number, y: number) {
+            // the highest of the cells round the point (a face's own edge stays itself)
+            const fc = (x - min[0]) / cell;
+            const fr = (y - min[1]) / cell;
+            const c0 = Math.max(0, Math.min(cols - 1, Math.round(fc)));
+            const r0 = Math.max(0, Math.min(rows - 1, Math.round(fr)));
+            return z[r0 * cols + c0];
+        },
+    };
+}
