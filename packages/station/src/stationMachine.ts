@@ -1006,6 +1006,16 @@ export class StationMachine {
         return this.grbl.send(`$J=G91 A${direction * distance} F${Math.round(feed)}`);
     }
 
+    /**
+     * Work zero X/Y at a machine point chosen on the table map (the tool stays where it is):
+     * G10 L2 P1 sets the G54 offset itself, which is the zero's machine position.
+     */
+    zeroAt(x: number, y: number): boolean {
+        if (!this.grbl || this.grbl.jobActive || this.busy) return false;
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+        return this.grbl.send(`G10 L2 P1 X${x.toFixed(3)} Y${y.toFixed(3)}`);
+    }
+
     /** Work zero of the rotary axis where it stands. */
     zeroA(): boolean {
         if (!this.grbl || this.grbl.jobActive || this.busy) return false;

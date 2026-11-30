@@ -110,9 +110,36 @@ const ORANGE = "#ff7a1a";
  */
 export class MapView {
     private readonly ctx: CanvasRenderingContext2D;
+    /** The last drawing's screen mapping (device pixels), for turning a drag into millimetres. */
+    private scale = 0;
+    /**
+     * Called while the stock is dragged on the map, with the work zero's machine X/Y it would
+     * have there (a trial placement: nothing is sent to the machine).
+     */
+    onDragZero?: (x: number, y: number) => void;
+    private dragFrom?: { px: number; py: number; zx: number; zy: number };
+    private shownZero?: [number, number];
 
     constructor(private readonly canvas: HTMLCanvasElement) {
         this.ctx = canvas.getContext("2d")!;
+        canvas.style.touchAction = "none";
+        canvas.addEventListener("pointerdown", (e) => {
+            if (!this.shownZero || this.scale <= 0 || !this.onDragZero) return;
+            canvas.setPointerCapture(e.pointerId);
+            this.dragFrom = { px: e.clientX, py: e.clientY, zx: this.shownZero[0], zy: this.shownZero[1] };
+        });
+        canvas.addEventListener("pointermove", (e) => {
+            const d = this.dragFrom;
+            if (!d || this.scale <= 0) return;
+            const k = devicePixelRatio / this.scale;
+            // whole millimetres: a trial placement, not a measurement
+            const x = Math.round(d.zx + (e.clientX - d.px) * k);
+            const y = Math.round(d.zy - (e.clientY - d.py) * k);
+            this.onDragZero?.(x, y);
+        });
+        const end = () => (this.dragFrom = undefined);
+        canvas.addEventListener("pointerup", end);
+        canvas.addEventListener("pointercancel", end);
         new ResizeObserver(() => {
             const r = canvas.getBoundingClientRect();
             canvas.width = Math.max(1, r.width * devicePixelRatio);
@@ -124,6 +151,8 @@ export class MapView {
         travel?: Point3;
         mpos?: Point3;
         wco?: Point3;
+        /** A trial work zero (machine X, Y) the stock was dragged to; drawn instead of the real one. */
+        trial?: [number, number];
         path?: Pick<ProgramPath, "min" | "max">;
         stock?: Stock;
         homed: boolean;
@@ -154,6 +183,7 @@ export class MapView {
         const ox = (canvas.width - tx * s) / 2;
         const oy = (canvas.height + ty * s) / 2;
         // machine (x, y) ∈ [−tx, 0] × [−ty, 0] → screen
+        this.scale = s;
         const X = (x: number) => ox + (x + tx) * s;
         const Y = (y: number) => oy - (y + ty) * s;
         // the travel
@@ -186,7 +216,25 @@ export class MapView {
         ctx.rotate(-Math.PI / 2);
         ctx.fillText(`ход Y ${ty.toFixed(0)} мм`, 0, 0);
         ctx.restore();
-        const wco = p.wco;
+        const real = p.wco;
+        const wco: Point3 | undefined = p.trial ? [p.trial[0], p.trial[1], real?.[2] ?? 0] : real;
+        this.shownZero = wco ? [wco[0], wco[1]] : undefined;
+        // no work zero yet (G54 at machine zero): the stock is not where it will be
+        const unset = !p.trial && real !== undefined && Math.abs(real[0]) < 0.01 && Math.abs(real[1]) < 0.01;
+        if (unset && p.stock) {
+            ctx.fillStyle = "rgba(255,204,77,.95)";
+            ctx.textAlign = "center";
+            ctx.fillText(
+                "Ноль детали не задан: заготовка встанет на место после «X = 0», «Y = 0» или щупа",
+                canvas.width / 2,
+                canvas.height - fs * 0.8,
+            );
+            ctx.fillText(
+                "— или передвиньте её пальцем для прикидки",
+                canvas.width / 2,
+                canvas.height - fs * 2.1,
+            );
+        }
         if (wco) {
             // the stock
             if (p.stock) {
@@ -237,7 +285,7 @@ export class MapView {
             ctx.stroke();
             ctx.fillStyle = "#4fd1ff";
             ctx.textAlign = "left";
-            ctx.fillText("ноль детали", zx + fs * 0.6, zy + fs * 1.3);
+            ctx.fillText(p.trial ? "ноль (прикидка)" : "ноль детали", zx + fs * 0.6, zy + fs * 1.3);
         }
         // the tool length sensor: a fixed place on the table
         const mark = (pt: { x: number; y: number }, colour: string, label: string, square: boolean) => {
@@ -252,8 +300,11 @@ export class MapView {
             if (square) ctx.rect(mx - r, my - r, 2 * r, 2 * r);
             else ctx.arc(mx, my, r, 0, Math.PI * 2);
             ctx.stroke();
-            ctx.textAlign = "left";
-            ctx.fillText(inside ? label : `${label} — вне хода!`, mx + r + 4 * dpr, my - r);
+            const text = inside ? label : `${label} — вне хода!`;
+            // near the right edge the label goes to the left of its mark, so it is not cut off
+            const right = mx + r + 4 * dpr + ctx.measureText(text).width > canvas.width;
+            ctx.textAlign = right ? "right" : "left";
+            ctx.fillText(text, right ? mx - r - 4 * dpr : mx + r + 4 * dpr, my - r);
         };
         if (p.setter) mark(p.setter, "#c38bff", "датчик длины", false);
         if (p.changeAt) mark(p.changeAt, "rgba(255,255,255,.6)", "смена фрезы", true);

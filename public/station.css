@@ -1866,3 +1866,39 @@ body {
     border-color: transparent;
     color: #fff;
 }
+
+/* --- a stock dragged on the table map: the trial zero bar --- */
+.trialBar {
+    position: absolute;
+    left: 50%;
+    bottom: calc(var(--u) * 1.6);
+    transform: translateX(-50%);
+    z-index: 3;
+    display: none;
+    align-items: center;
+    gap: var(--u);
+    padding: var(--u) calc(var(--u) * 1.4);
+    border-radius: calc(var(--u) * 1.4);
+    background: rgba(12, 13, 16, 0.94);
+    border: 1px solid var(--acc);
+    font-size: calc(var(--u) * 1.9);
+    white-space: nowrap;
+}
+.screen.mapMode .trialBar.show {
+    display: flex;
+}
+.trialBar button {
+    height: calc(var(--u) * 5);
+    padding: 0 calc(var(--u) * 1.6);
+    border-radius: calc(var(--u) * 1.1);
+    border: 1px solid var(--line);
+    background: var(--panel2);
+    color: var(--fg);
+    font: inherit;
+    font-weight: 700;
+}
+.trialBar button.primary {
+    background: var(--grad);
+    border-color: transparent;
+    color: #fff;
+}

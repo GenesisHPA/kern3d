@@ -105,6 +105,7 @@ export class StationUi {
                 canvas,
                 this.mapCanvas(),
                 this.viewSwitch(),
+                this.trialBar(),
                 this.stockBox(),
                 this.ref("fromBox", h("div", { class: "stockBox fromBox" })),
                 this.probePanel.el,
@@ -339,6 +340,8 @@ export class StationUi {
     private showMap = false;
     private mapView!: MapView;
     private stock: Stock | undefined = savedStock();
+    /** A trial work zero (machine X, Y) the stock was dragged to on the map; nothing sent yet. */
+    private trial: [number, number] | undefined;
 
     private probeKey(b: HTMLElement) {
         b.onclick = () => (this.probePanel.open ? this.probePanel.hide() : this.probePanel.show());
@@ -348,7 +351,43 @@ export class StationUi {
     private mapCanvas() {
         const c = this.ref("mapCanvas", h("canvas", { class: "mapCanvas" }));
         this.mapView = new MapView(c as HTMLCanvasElement);
+        this.mapView.onDragZero = (x, y) => {
+            if (!this.stock) return;
+            this.trial = [x, y];
+            this.showTrial();
+        };
         return c;
+    }
+
+    /** The bar under a dragged stock: where the zero would be, and make it so or drop it. */
+    private trialBar() {
+        const set = h("button", { class: "primary" }, "Задать ноль здесь");
+        set.onclick = () => {
+            const t = this.trial;
+            if (!t) return;
+            if (!this.machine.zeroAt(t[0], t[1])) {
+                this.toast("⚠ Сейчас нельзя: станок занят или не подключён");
+                return;
+            }
+            this.trial = undefined;
+            this.showTrial();
+            this.toast(`Ноль детали: маш. X ${t[0]} · Y ${t[1]}`);
+        };
+        const drop = h("button", {}, "Сбросить");
+        drop.onclick = () => {
+            this.trial = undefined;
+            this.showTrial();
+        };
+        return this.ref(
+            "trialBar",
+            h("div", { class: "trialBar" }, this.ref("trialText", h("span", {})), set, drop),
+        );
+    }
+
+    private showTrial() {
+        const t = this.trial;
+        this.el["trialBar"].classList.toggle("show", !!t);
+        if (t) this.el["trialText"].textContent = `Прикидка: ноль на маш. X ${t[0]} · Y ${t[1]}`;
     }
 
     /** «🗺 Карта стола» / «◆ 3D», and «Заготовка» on the map. */
@@ -410,6 +449,20 @@ export class StationUi {
             st.zeroAt = order[(order.indexOf(st.zeroAt) + 1) % order.length];
             showZero();
         };
+        const under = h("button", {}, "Под шпиндель");
+        under.onclick = () => {
+            this.stock = { ...st };
+            saveStock(this.stock);
+            // the same as «X = 0» and «Y = 0»: the stock's zero point is where the tool is now
+            if (!this.machine.zero(["X", "Y"])) {
+                this.toast("⚠ Сейчас нельзя: станок занят или не подключён");
+                return;
+            }
+            this.trial = undefined;
+            this.showTrial();
+            this.el["stockBox"].classList.remove("show");
+            this.toast(`Заготовка под шпинделем: ноль — ${names[st.zeroAt]} верха`);
+        };
         const save = h("button", { class: "primary" }, "Поставить на карту");
         save.onclick = () => {
             this.stock = { ...st };
@@ -431,7 +484,12 @@ export class StationUi {
                 h("div", { class: "changeTitle" }, "Заготовка"),
                 ...rows,
                 zero,
-                h("div", { class: "changeBtns" }, save, clear),
+                h(
+                    "p",
+                    { class: "hint" },
+                    "Подведите шпиндель к точке нуля на заготовке и нажмите «Под шпиндель» — или поставьте на карту и передвиньте пальцем.",
+                ),
+                h("div", { class: "changeBtns" }, under, save, clear),
             ),
         );
     }
@@ -985,6 +1043,7 @@ export class StationUi {
                     st.mpos && st.wpos
                         ? (st.mpos.map((v, i) => v - st.wpos![i]) as [number, number, number])
                         : undefined,
+                trial: this.trial,
                 path: s.job?.path,
                 stock: this.stock,
                 homed: s.homed || !s.machine.homing,
