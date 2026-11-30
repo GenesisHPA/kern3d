@@ -47,8 +47,14 @@ export class Stock3D {
     /** The path still to go: fat lines (a few pixels, seen through the stock). */
     private lines?: LineSegments2;
     private lineMat?: LineMaterial;
-    private linePos?: Float32Array;
-    private lineCol?: Float32Array;
+    /**
+     * The path cut into short pieces: the cuts are drawn lying on the stock as it is now (its
+     * height map), so turning the view does not slide them off the surface; rapids at their
+     * height. Per piece: its segment, ends (x y z ×2), whether a rapid, colour (×2).
+     */
+    private pieces?: { seg: Int32Array; ends: Float32Array; rapid: Uint8Array; col: Float32Array };
+    private piecePos?: Float32Array;
+    private heightsMoved = false;
     /** The first segment drawn now, and the one to draw from at the next update. */
     private drawnFrom = -1;
     private wantFrom = 0;
@@ -175,7 +181,14 @@ export class Stock3D {
         g.setAttribute("color", new THREE.BufferAttribute(this.colors, 3));
         this.mesh = new THREE.Mesh(
             g,
-            new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }),
+            new THREE.MeshStandardMaterial({
+                vertexColors: true,
+                roughness: 0.8,
+                side: THREE.DoubleSide,
+                polygonOffset: true,
+                polygonOffsetFactor: 1,
+                polygonOffsetUnits: 2,
+            }),
         );
         world.add(this.mesh);
         // the sides and the bottom
@@ -214,10 +227,16 @@ export class Stock3D {
         // the path: every segment, drawn from the one being cut on (the part done is in the stock)
         const levels = depthLevels(p);
         const colour = new THREE.Color();
-        const pos = new Float32Array(p.segments.length * 6);
-        const col = new Float32Array(p.segments.length * 6);
+        // short pieces along the cuts (about a millimetre; longer on a huge program)
+        let cutLength = 0;
+        for (const seg of p.segments)
+            if (!seg.rapid) cutLength += Math.hypot(seg.to[0] - seg.from[0], seg.to[1] - seg.from[1]);
+        const piece = Math.max(1, s.cell * 3, cutLength / 150_000);
+        const segOf: number[] = [];
+        const ends: number[] = [];
+        const rapidOf: number[] = [];
+        const cols: number[] = [];
         p.segments.forEach((seg, i) => {
-            pos.set([...seg.from, ...seg.to], i * 6);
             if (seg.rapid) colour.setRGB(0.42, 0.45, 0.5);
             else {
                 let best = levels[0];
@@ -228,18 +247,46 @@ export class Stock3D {
                 if (hsl) colour.setHSL(Number(hsl[1]) / 360, Number(hsl[2]) / 100, Number(hsl[3]) / 100);
                 else colour.set(best?.colour ?? "#4fd1ff");
             }
-            col.set([colour.r, colour.g, colour.b, colour.r, colour.g, colour.b], i * 6);
+            if (seg.rapid) {
+                segOf.push(i);
+                ends.push(...seg.from, ...seg.to);
+                rapidOf.push(1);
+                cols.push(colour.r, colour.g, colour.b, colour.r, colour.g, colour.b);
+                return;
+            }
+            const flat = Math.hypot(seg.to[0] - seg.from[0], seg.to[1] - seg.from[1]);
+            if (flat < 1e-6) return; // a plunge: lying on the surface it is a point
+            const k = Math.max(1, Math.ceil(flat / piece));
+            for (let j = 0; j < k; j++) {
+                const a = j / k;
+                const b = (j + 1) / k;
+                segOf.push(i);
+                ends.push(
+                    seg.from[0] + (seg.to[0] - seg.from[0]) * a,
+                    seg.from[1] + (seg.to[1] - seg.from[1]) * a,
+                    0,
+                    seg.from[0] + (seg.to[0] - seg.from[0]) * b,
+                    seg.from[1] + (seg.to[1] - seg.from[1]) * b,
+                    0,
+                );
+                rapidOf.push(0);
+                cols.push(colour.r, colour.g, colour.b, colour.r, colour.g, colour.b);
+            }
         });
-        this.linePos = pos;
-        this.lineCol = col;
+        this.pieces = {
+            seg: Int32Array.from(segOf),
+            ends: Float32Array.from(ends),
+            rapid: Uint8Array.from(rapidOf),
+            col: Float32Array.from(cols),
+        };
+        this.piecePos = new Float32Array(ends.length);
         const fat = this.fat!;
-        // seen through the stock: the path still to go lies inside the material
+        // on the surface: hidden behind the stock where it really is behind it
         this.lineMat = new fat.LineMaterial({
             vertexColors: true,
             linewidth: 2.5,
             transparent: true,
             opacity: 0.95,
-            depthTest: false,
         });
         this.lineMat.resolution.set(Math.max(1, this.size[0]), Math.max(1, this.size[1]));
         this.lines = new fat.LineSegments2(new fat.LineSegmentsGeometry(), this.lineMat);
@@ -304,6 +351,7 @@ export class Stock3D {
         const d = all ? { minC: 0, minR: 0, maxC: sim.cols - 1, maxR: sim.rows - 1 } : sim.takeDirty();
         if (!d) return;
         if (all) sim.takeDirty();
+        this.heightsMoved = true;
         const pos = mesh.geometry.getAttribute("position") as Three.BufferAttribute;
         const col = mesh.geometry.getAttribute("color") as Three.BufferAttribute;
         const top = sim.stock.top;
@@ -353,18 +401,44 @@ export class Stock3D {
     /** The fat lines from the segment being cut on (rebuilt only when that changed). */
     private updateLines() {
         const l = this.lines;
-        const pos = this.linePos;
-        const col = this.lineCol;
-        if (!l || !pos || !col || this.wantFrom === this.drawnFrom) return;
+        const pc = this.pieces;
+        const out = this.piecePos;
+        const sim = this.stock?.sim;
+        if (!l || !pc || !out || !sim) return;
+        if (this.wantFrom === this.drawnFrom && !this.heightsMoved) return;
         const from = this.wantFrom;
         this.drawnFrom = from;
-        const n = pos.length / 6;
-        l.visible = from < n;
-        if (from < n) {
+        this.heightsMoved = false;
+        // the first piece of segment `from` (pieces are in segment order)
+        let lo = 0;
+        let hi = pc.seg.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (pc.seg[mid] < from) lo = mid + 1;
+            else hi = mid;
+        }
+        const count = pc.seg.length - lo;
+        l.visible = count > 0;
+        if (count > 0) {
+            const lift = 0.05;
+            for (let i = lo; i < pc.seg.length; i++) {
+                const k = i * 6;
+                const o = (i - lo) * 6;
+                if (pc.rapid[i]) {
+                    for (let j = 0; j < 6; j++) out[o + j] = pc.ends[k + j];
+                    continue;
+                }
+                out[o] = pc.ends[k];
+                out[o + 1] = pc.ends[k + 1];
+                out[o + 2] = sim.heightAt(pc.ends[k], pc.ends[k + 1]) + lift;
+                out[o + 3] = pc.ends[k + 3];
+                out[o + 4] = pc.ends[k + 4];
+                out[o + 5] = sim.heightAt(pc.ends[k + 3], pc.ends[k + 4]) + lift;
+            }
             l.geometry.dispose();
             const g = new this.fat!.LineSegmentsGeometry();
-            g.setPositions(pos.subarray(from * 6));
-            g.setColors(col.subarray(from * 6));
+            g.setPositions(out.subarray(0, count * 6));
+            g.setColors(pc.col.subarray(lo * 6));
             l.geometry = g;
         }
         this.dirty = true;
