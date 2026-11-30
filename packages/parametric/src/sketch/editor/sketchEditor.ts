@@ -711,6 +711,25 @@ export class SketchEditor implements IDisposable {
 
     // ------------------------------------------------------------------ Picking — the surface the sketch commands drive
 
+    /**
+     * Set when a sketch tool ended on its own (a constraint placed, a trim made) rather than by
+     * Escape or ✗: the next Escape is the user's habit of backing out of a tool, not a request
+     * to leave the sketch, so it is swallowed once (see `SketchEventHandler.handleEscape`).
+     */
+    private toolFinished = false;
+
+    /** Called by the sketch command bases when a run completed without being cancelled. */
+    noteToolFinished(): void {
+        this.toolFinished = true;
+    }
+
+    /** Reads and clears `toolFinished`: true at most once per finished tool. */
+    takeToolFinished(): boolean {
+        const finished = this.toolFinished;
+        this.toolFinished = false;
+        return finished;
+    }
+
     get isPicking(): boolean {
         return this.pickRequest !== undefined;
     }

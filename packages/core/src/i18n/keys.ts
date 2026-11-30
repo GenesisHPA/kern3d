@@ -1043,6 +1043,7 @@ export const I18N_KEYS = [
     "sketch.conflictHeld{0}{1}",
     "sketch.conflictWith{0}{1}",
     "sketch.conflicting",
+    "sketch.escapeAgainToExit",
     "sketch.solveFailed",
     "sketch.conicRho",
     "sketch.constraintExists",

@@ -9,6 +9,7 @@ import {
     type IView,
     MeshDataUtils,
     Precision,
+    PubSub,
     type ShapeMeshData,
     ViewUtils,
     VisualConfig,
@@ -547,6 +548,8 @@ export class SketchEventHandler implements IEventHandler {
 
     pointerDown(view: IView, event: PointerEvent): void {
         if (!this.isEnabled) return;
+        // the user moved on from the tool that just finished: Escape means "leave" again
+        this.editor.takeToolFinished();
         this.endStrayLabelDrag();
         this.endStrayCopyEndDrag(view);
         this.endStrayPointDrag(view);
@@ -904,7 +907,13 @@ export class SketchEventHandler implements IEventHandler {
         view.update();
     }
 
-    /** Escape peels off one layer at a time: a drag in flight, label placement, pick, constraint selection, entity selection, session. */
+    /**
+     * Escape peels off one layer at a time: a drag in flight, label placement, pick, constraint
+     * selection, entity selection, session. A tool in progress has its own handler and takes the
+     * Escape itself (a step, then the tool). The session goes only when no tool was there before
+     * this press: right after a tool finished on its own, the first Escape is swallowed and the
+     * status bar says one more closes the sketch.
+     */
     private handleEscape(view: IView): void {
         if (this.draggingRef !== undefined) {
             this.cancelPointDrag(view);
@@ -920,6 +929,8 @@ export class SketchEventHandler implements IEventHandler {
             this.editor.annotations.clearConstraintSelection();
         } else if (this.selectedEntities.size > 0) {
             this.clearSelection(view);
+        } else if (this.editor.takeToolFinished()) {
+            PubSub.default.pub("statusBarTip", "sketch.escapeAgainToExit");
         } else {
             this.editor.exit();
         }

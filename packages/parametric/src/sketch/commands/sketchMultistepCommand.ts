@@ -45,6 +45,17 @@ export abstract class SketchMultistepCommand extends MultistepCommand {
         return super.cacheKeyOfProperty(property);
     }
 
+    /**
+     * Every draw tool stays armed after a shape, the way the line stays armed after a chain:
+     * the next shape starts at its first pick, and Escape (with nothing in hand) is what ends
+     * the tool — so "Enter, Escape" after a typed rectangle leaves the tool, never the sketch.
+     * Only while a sketch is open: without one the run has nothing to wait on and would spin.
+     */
+    override get repeatOperation(): boolean {
+        return SketchEditor.getActive() !== undefined;
+    }
+    override set repeatOperation(_value: boolean) {}
+
     protected override canExcute(): Promise<boolean> {
         if (SketchEditor.getActive() === undefined) {
             PubSub.default.pub("displayValidation", I18n.translate("error.sketch.noActiveSketchEditor"));

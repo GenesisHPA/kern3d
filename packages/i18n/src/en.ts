@@ -1108,6 +1108,7 @@ export default {
             "Constraint {0} conflicts with: {1}. The geometry was left as it was — delete this constraint or undo (Ctrl+Z)",
         "sketch.conflictWith{0}{1}":
             "Constraint {0} conflicts with: {1}. Delete this constraint or undo (Ctrl+Z)",
+        "sketch.escapeAgainToExit": "The tool has finished. Press Esc again to close the sketch",
         "sketch.conflicting": "Conflicting constraints",
         "sketch.solveFailed": "The sketch could not be solved — that change did not take",
         "sketch.conicRho": "Rho",

@@ -1,7 +1,7 @@
 // Part of the Chili3d Project, under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
-import { type ICameraController, Plane, Result, VisualConfig, XYZ } from "@chili3d/core";
+import { type ICameraController, Plane, PubSub, Result, VisualConfig, XYZ } from "@chili3d/core";
 import {
     createMockApplication,
     createMockView,
@@ -192,6 +192,46 @@ describe("SketchEditor entity selection", () => {
             expect(SketchEditor.getActive()).toBe(editor);
 
             handler.keyDown(view, new KeyboardEvent("keydown", { key: "Escape" }));
+            expect(SketchEditor.getActive()).toBeUndefined();
+        } finally {
+            restoreFactory();
+        }
+    });
+
+    test("right after a tool finished on its own, the first Escape keeps the sketch open", () => {
+        const { doc, view, restoreFactory } = setup();
+        const tips: string[] = [];
+        const onTip = (key: string) => tips.push(key);
+        PubSub.default.sub("statusBarTip", onTip as any);
+        try {
+            const editor = SketchEditor.enter(new SketchNode({ document: doc, plane: Plane.XY }));
+            const handler = doc.visual.eventHandler as SketchEventHandler;
+            const pressEscape = () => handler.keyDown(view, new KeyboardEvent("keydown", { key: "Escape" }));
+
+            editor.noteToolFinished();
+            pressEscape();
+            expect(SketchEditor.getActive()).toBe(editor);
+            expect(tips.at(-1)).toBe("sketch.escapeAgainToExit");
+
+            pressEscape();
+            expect(SketchEditor.getActive()).toBeUndefined();
+        } finally {
+            PubSub.default.remove("statusBarTip", onTip as any);
+            restoreFactory();
+        }
+    });
+
+    test("a click after the tool finished makes Escape mean leave again", () => {
+        const { doc, view, restoreFactory } = setup();
+        try {
+            const editor = SketchEditor.enter(new SketchNode({ document: doc, plane: Plane.XY }));
+            const handler = doc.visual.eventHandler as SketchEventHandler;
+
+            editor.noteToolFinished();
+            handler.pointerDown(view, pointerEvent(10, 10));
+            handler.pointerUp(view, pointerEvent(10, 10));
+            handler.keyDown(view, new KeyboardEvent("keydown", { key: "Escape" }));
+
             expect(SketchEditor.getActive()).toBeUndefined();
         } finally {
             restoreFactory();

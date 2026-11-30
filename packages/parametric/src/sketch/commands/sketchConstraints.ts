@@ -46,6 +46,10 @@ export abstract class SketchConstraintCommand extends CancelableCommand {
         const editor = editorOrError();
         if (editor === undefined) return;
         await this.executeWithEditor(editor);
+        // a one-shot tool that did its job: the Escape that usually follows must not close
+        // the sketch (see `SketchEditor.noteToolFinished`). Optional: test doubles of the
+        // editor stand in for the session without it.
+        if (!this.checkCanceled()) editor.noteToolFinished?.();
     }
 
     protected abstract executeWithEditor(editor: SketchEditor): Promise<void>;
