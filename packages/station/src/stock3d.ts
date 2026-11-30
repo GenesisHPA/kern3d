@@ -2,6 +2,8 @@
 // See LICENSE file in the project root for full license information.
 
 import type * as Three from "three";
+import type { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
+import type { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import type { Point3, ProgramPath } from "./gcodePath";
 import { StockSim } from "./stationSim";
 import { depthLevels } from "./view3d";
@@ -9,9 +11,9 @@ import { depthLevels } from "./view3d";
 /** Depth in the stock (0 top … 1 bottom) → colour: light wood on top, darker deeper. */
 function depthColor(depth: number, out: { r: number; g: number; b: number }) {
     const d = Math.max(0, Math.min(1, depth));
-    const a = [0.89, 0.75, 0.54];
-    const b = [0.75, 0.54, 0.31];
-    const c = [0.45, 0.27, 0.13];
+    const a = [0.5, 0.44, 0.38];
+    const b = [0.38, 0.31, 0.25];
+    const c = [0.24, 0.18, 0.13];
     const k = d < 0.5 ? d * 2 : (d - 0.5) * 2;
     const p = d < 0.5 ? a : b;
     const q = d < 0.5 ? b : c;
@@ -42,7 +44,19 @@ export class Stock3D {
     private world?: Three.Group;
     private mesh?: Three.Mesh;
     private colors?: Float32Array;
-    private lines?: Three.LineSegments;
+    /** The path still to go: fat lines (a few pixels, seen through the stock). */
+    private lines?: LineSegments2;
+    private lineMat?: LineMaterial;
+    private linePos?: Float32Array;
+    private lineCol?: Float32Array;
+    /** The first segment drawn now, and the one to draw from at the next update. */
+    private drawnFrom = -1;
+    private wantFrom = 0;
+    private fat?: {
+        LineSegments2: typeof import("three/examples/jsm/lines/LineSegments2.js").LineSegments2;
+        LineSegmentsGeometry: typeof import("three/examples/jsm/lines/LineSegmentsGeometry.js").LineSegmentsGeometry;
+        LineMaterial: typeof import("three/examples/jsm/lines/LineMaterial.js").LineMaterial;
+    };
     private cutter?: Three.Group;
     private stock?: StockSim;
     private path?: ProgramPath;
@@ -71,6 +85,16 @@ export class Stock3D {
             if (!probe) return;
             const THREE = await import("three");
             this.three = THREE;
+            const [a, b, c] = await Promise.all([
+                import("three/examples/jsm/lines/LineSegments2.js"),
+                import("three/examples/jsm/lines/LineSegmentsGeometry.js"),
+                import("three/examples/jsm/lines/LineMaterial.js"),
+            ]);
+            this.fat = {
+                LineSegments2: a.LineSegments2,
+                LineSegmentsGeometry: b.LineSegmentsGeometry,
+                LineMaterial: c.LineMaterial,
+            };
             const r = new THREE.WebGLRenderer({ canvas: this.el, antialias: true });
             r.setPixelRatio(Math.min(2, devicePixelRatio));
             this.renderer = r;
@@ -123,6 +147,7 @@ export class Stock3D {
         this.world = undefined;
         this.mesh = undefined;
         this.lines = undefined;
+        this.lineMat = undefined;
         this.cutter = undefined;
         this.stock = undefined;
     }
@@ -164,10 +189,10 @@ export class Stock3D {
                 ),
                 [
                     ...[0, 1, 2, 3].map(
-                        () => new THREE.MeshStandardMaterial({ color: 0xb98b55, roughness: 0.9 }),
+                        () => new THREE.MeshStandardMaterial({ color: 0x6e5a48, roughness: 0.9 }),
                     ),
                     new THREE.MeshBasicMaterial({ visible: false }),
-                    new THREE.MeshStandardMaterial({ color: 0x6b4a2b, roughness: 0.9 }),
+                    new THREE.MeshStandardMaterial({ color: 0x3d2f24, roughness: 0.9 }),
                 ],
             ),
         );
@@ -202,20 +227,24 @@ export class Stock3D {
             }
             col.set([colour.r, colour.g, colour.b, colour.r, colour.g, colour.b], i * 6);
         });
-        const lg = new THREE.BufferGeometry();
-        lg.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-        lg.setAttribute("color", new THREE.BufferAttribute(col, 3));
-        this.lines = new THREE.LineSegments(
-            lg,
-            // seen through the stock: the path still to go lies inside the material
-            new THREE.LineBasicMaterial({
-                vertexColors: true,
-                transparent: true,
-                opacity: 0.45,
-                depthTest: false,
-            }),
-        );
+        this.linePos = pos;
+        this.lineCol = col;
+        const fat = this.fat!;
+        // seen through the stock: the path still to go lies inside the material
+        this.lineMat = new fat.LineMaterial({
+            vertexColors: true,
+            linewidth: 2.5,
+            transparent: true,
+            opacity: 0.95,
+            depthTest: false,
+        });
+        this.lineMat.resolution.set(Math.max(1, this.size[0]), Math.max(1, this.size[1]));
+        this.lines = new fat.LineSegments2(new fat.LineSegmentsGeometry(), this.lineMat);
+        this.lines.renderOrder = 2;
         world.add(this.lines);
+        this.drawnFrom = -1;
+        this.wantFrom = 0;
+        this.updateLines();
         // the cutter: a cylinder of its diameter, a shank above, a glow at the tip
         this.cutter = new THREE.Group();
         world.add(this.cutter);
@@ -314,14 +343,28 @@ export class Stock3D {
     }
 
     private setDrawn(index: number) {
-        const l = this.lines;
-        if (!l) return;
         const n = this.path?.segments.length ?? 0;
-        const from = Math.max(0, Math.min(n, index));
-        if (l.geometry.drawRange.start !== from * 2) {
-            l.geometry.setDrawRange(from * 2, (n - from) * 2);
-            this.dirty = true;
+        this.wantFrom = Math.max(0, Math.min(n, index));
+    }
+
+    /** The fat lines from the segment being cut on (rebuilt only when that changed). */
+    private updateLines() {
+        const l = this.lines;
+        const pos = this.linePos;
+        const col = this.lineCol;
+        if (!l || !pos || !col || this.wantFrom === this.drawnFrom) return;
+        const from = this.wantFrom;
+        this.drawnFrom = from;
+        const n = pos.length / 6;
+        l.visible = from < n;
+        if (from < n) {
+            l.geometry.dispose();
+            const g = new this.fat!.LineSegmentsGeometry();
+            g.setPositions(pos.subarray(from * 6));
+            g.setColors(col.subarray(from * 6));
+            l.geometry = g;
         }
+        this.dirty = true;
     }
 
     get previewing(): boolean {
@@ -394,6 +437,7 @@ export class Stock3D {
         if (sim && now - this.meshAt > MESH_EVERY_MS) {
             this.meshAt = now;
             this.applyHeights();
+            this.updateLines();
         }
         const w = this.el.clientWidth;
         const h = this.el.clientHeight;
@@ -403,6 +447,7 @@ export class Stock3D {
             r.setSize(w, h, false);
             this.camera.aspect = w / h;
             this.camera.updateProjectionMatrix();
+            this.lineMat?.resolution.set(w, h);
             this.dirty = true;
         }
         if (this.cutter && sim) {
