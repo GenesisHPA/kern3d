@@ -250,6 +250,8 @@ export function rough3d(
     tool: CamTool,
     o: { stepDown: number; stepOver: number; maxDepth: number; climb: boolean },
     stock: { minX: number; minY: number; width: number; height: number },
+    /** Only here (the curved faces' area, say); the whole stock when undefined. */
+    limit?: Pt[][],
 ): RoughPass[] {
     const lowest = Math.max(f.bottom, f.top - o.maxDepth);
     const r = tool.diameter / 2;
@@ -261,12 +263,13 @@ export function rough3d(
             { x: stock.minX - r * 0.8, y: stock.minY + stock.height + r * 0.8 },
         ],
     ];
+    const within = limit ? intersect(box, offsetRegion(limit, r * 0.8)) : box;
     type Node = { z: number; area: Pt[][]; children: Node[] };
     const roots: Node[] = [];
     let above: Node[] = [];
     for (const level of levelsDown(f.top, lowest, o.stepDown)) {
         const free = cellsRegion(f, (k) => tips[k] <= level + 1e-6);
-        const here = components(intersect(free, box)).map((area) => ({
+        const here = components(intersect(free, within)).map((area) => ({
             z: level,
             area,
             children: [] as Node[],
@@ -406,6 +409,8 @@ export function finish3d(
     tool: CamTool,
     o: { stepOver: number; stepDown?: number; maxDepth: number; alongY: boolean; steepDeg?: number },
     safeZ: number,
+    /** Only here (the tool's centre within it); everywhere when undefined. */
+    limit?: Pt[][],
 ): Move3[] {
     const lowest = Math.max(f.bottom, f.top - o.maxDepth);
     // steep and shallow overlap a little (5° each way) so no strip between them is left uncut
@@ -414,6 +419,7 @@ export function finish3d(
     const shallowTan = Math.tan(((steepDeg + 5) * Math.PI) / 180);
     const slope = slopes(f, tips);
     const { cols, rows, cell } = f;
+    const inLimit = limit ? maskOf(f, limit) : undefined;
     // only where the part is, a cutter radius round it
     const near = new Uint8Array(cols * rows);
     const rc = Math.ceil(tool.diameter / 2 / cell) + 1;
@@ -452,7 +458,11 @@ export function finish3d(
     // rows only over the part itself (round it the walls are the waterlines' work, and the
     // ground beside the part the roughing's and the outline's)
     const shallow = (k: number) =>
-        f.z[k] > f.bottom + 1e-6 && nearWall[k] === 0 && slope[k] <= shallowTan && tips[k] >= lowest - 1e-6;
+        (!inLimit || inLimit[k] === 1) &&
+        f.z[k] > f.bottom + 1e-6 &&
+        nearWall[k] === 0 &&
+        slope[k] <= shallowTan &&
+        tips[k] >= lowest - 1e-6;
     const cellOf = (x: number, y: number) => {
         const c = Math.max(0, Math.min(cols - 1, Math.round((x - f.minX) / cell)));
         const r = Math.max(0, Math.min(rows - 1, Math.round((y - f.minY) / cell)));
@@ -575,7 +585,10 @@ export function finish3d(
             for (const p of pts) {
                 // the wall next to this point (a cell or two outwards) is steep
                 const k = cellOf(p.x, p.y);
-                const steepHere = near[k] === 1 && (slope[k] > steepTan || nearWall[k] === 1);
+                const steepHere =
+                    (!inLimit || inLimit[k] === 1) &&
+                    near[k] === 1 &&
+                    (slope[k] > steepTan || nearWall[k] === 1);
                 if (steepHere) run.push({ type: "feed", x: p.x, y: p.y, z: level });
                 else flushRun();
             }
@@ -585,6 +598,29 @@ export function finish3d(
     const last = here();
     if (last) moves.push({ type: "rapid", x: last.x, y: last.y, z: safeZ });
     return moves;
+}
+
+/** The cells whose centre is inside the rings (even-odd), row by row. */
+function maskOf(f: HeightField, rings: readonly Pt[][]): Uint8Array {
+    const { cols, rows, cell } = f;
+    const out = new Uint8Array(cols * rows);
+    for (let r = 0; r < rows; r++) {
+        const y = f.minY + r * cell;
+        const xs: number[] = [];
+        for (const ring of rings)
+            for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+                const a = ring[i];
+                const b = ring[j];
+                if (a.y > y !== b.y > y) xs.push(a.x + ((y - a.y) * (b.x - a.x)) / (b.y - a.y));
+            }
+        xs.sort((p, q) => p - q);
+        for (let k = 0; k + 1 < xs.length; k += 2) {
+            const c0 = Math.max(0, Math.ceil((xs[k] - f.minX) / cell));
+            const c1 = Math.min(cols - 1, Math.floor((xs[k + 1] - f.minX) / cell));
+            for (let c = c0; c <= c1; c++) out[r * cols + c] = 1;
+        }
+    }
+    return out;
 }
 
 /** Points on a straight run left out (the line stays within `tol`). */

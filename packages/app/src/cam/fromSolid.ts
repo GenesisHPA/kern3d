@@ -48,6 +48,8 @@ export interface SolidReading {
      * open or closed), the break's width across the top and its slope (degrees from horizontal).
      */
     edges: SolidEdge[];
+    /** Where the curved faces are (troughs, domes — 3D work), seen from above; empty if none. */
+    curved: Pt[][];
 }
 
 export interface SolidEdge {
@@ -112,6 +114,7 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
     const seen: Pt[][] = [];
     let other = 0;
     const edgeFaces: { zTop: number; width: number; angle: number; tris: Pt[][] }[] = [];
+    const curvedTris: Pt[][] = [];
     for (const f of mesh.faces) {
         let nz = 0;
         let len = 0;
@@ -121,6 +124,8 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
         let zLo = Infinity;
         let zHi = -Infinity;
         let slopeSum = 0;
+        let slopeLo = 90;
+        let slopeHi = 0;
         const tris: Pt[][] = [];
         for (let t = f.start; t + 2 < f.start + f.count; t += 3) {
             const a = idx[t] * 3;
@@ -150,7 +155,10 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
             zSum += p[a + 2] + p[b + 2] + p[c + 2];
             zLo = Math.min(zLo, p[a + 2], p[b + 2], p[c + 2]);
             zHi = Math.max(zHi, p[a + 2], p[b + 2], p[c + 2]);
-            slopeSum += Math.acos(Math.min(1, Math.abs(n3 / l))) * l;
+            const sl = Math.acos(Math.min(1, Math.abs(n3 / l)));
+            slopeSum += sl * l;
+            slopeLo = Math.min(slopeLo, (sl * 180) / Math.PI);
+            slopeHi = Math.max(slopeHi, (sl * 180) / Math.PI);
             tris.push([
                 { x: p[a], y: p[a + 1] },
                 { x: p[b], y: p[b + 1] },
@@ -163,13 +171,23 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
             const list = floors.get(z) ?? [];
             list.push(...tris);
             floors.set(z, list);
-        } else if (!upright && nz > 0 && zHi - zLo <= EDGE_MAX) {
-            // a broken edge: a chamfer or a small round, done with an angled cutter
-            const angle = (90 - (slopeSum / len) * (180 / Math.PI)) | 0;
+        } else if (!upright && nz > 0) {
+            const span = zHi - zLo;
             const slopeDeg = (slopeSum / len) * (180 / Math.PI);
-            const width = (zHi - zLo) / Math.max(0.05, Math.tan((slopeDeg * Math.PI) / 180));
-            edgeFaces.push({ zTop: zHi, width, angle: Math.round(slopeDeg) || angle, tris });
-        } else if (!upright && nz > 0) other++; // facing down: the other side's
+            // a chamfer: one slope, between 25° and 75°; a small round: from nearly flat to nearly
+            // upright — both broken edges, up to 2 mm tall, done with an angled cutter
+            const chamfer = slopeHi - slopeLo < 3 && slopeDeg >= 25 && slopeDeg <= 75;
+            const round = slopeLo < 20 && slopeHi > 70;
+            if (span <= EDGE_MAX && (chamfer || round)) {
+                // a round is broken as a 45° chamfer as wide as it is tall
+                const width = chamfer ? span / Math.tan((slopeDeg * Math.PI) / 180) : span;
+                edgeFaces.push({ zTop: zHi, width, angle: chamfer ? Math.round(slopeDeg) : 45, tris });
+            } else {
+                // a curved (or sloped) face of its own: 3D work, just there
+                other++;
+                curvedTris.push(...tris);
+            }
+        } // facing down: the other side's
     }
     if (floors.size === 0 && seen.length === 0) return undefined;
     const zs = [...floors.keys()].sort((a, b) => b - a);
@@ -234,7 +252,8 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
         if (lines.length > 0 && width > 0.02) edges.push({ z: g.zTop, width, angle: g.angle, lines });
     }
     edges.sort((a, b) => b.z - a.z);
-    return { min, max, outline: union(outer), holes, levels, other, edges };
+    const curved = curvedTris.length > 0 ? offsetRegion(offsetRegion(union(curvedTris), 0.05), -0.05) : [];
+    return { min, max, outline: union(outer), holes, levels, other, edges, curved };
 }
 
 /** Whether a point lies in a ring (even-odd). */
@@ -350,7 +369,10 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
     }
 
     // 1. roughing (and, per level, its finishing kept for stage 3)
-    const threeD = r.other > 0;
+    // the curved faces only (a trough, a dome): 3D roughing and finishing there, a millimetre round
+    // them; the rest of the part is 2.5D as before
+    const threeD = r.curved.length > 0;
+    const area3d = threeD ? move(offsetRegion(r.curved, 1)) : [];
     if (threeD) {
         const rougher = mills.find((t) => t.diameter <= 6) ?? mills[0];
         const ball = tools.find((t) => t.kind === "ball") ?? mills.at(-1);
@@ -362,7 +384,7 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
                 toolId: rougher.id,
                 depth: thick,
                 allowance: 0.3,
-                rings: [],
+                rings: area3d,
             });
         if (ball)
             finishing.push({
@@ -373,11 +395,11 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
                 depth: thick,
                 allowance: 0,
                 ramp: false,
-                rings: [],
+                rings: area3d,
             });
     }
     let above = 0;
-    for (const level of threeD ? [] : r.levels) {
+    for (const level of r.levels) {
         const depth = r.max[2] - level.z;
         let area = union(level.region, windows);
         const tool = millFor(area) ?? mills[0];

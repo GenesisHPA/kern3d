@@ -348,6 +348,7 @@ export function operationMoves(
                     alongY: op.alongY === true,
                 },
                 h.safeZ,
+                op.rings.length > 0 ? op.rings : undefined,
             );
         const st = {
             minX: surface.minX + 10,
@@ -361,6 +362,7 @@ export function operationMoves(
             tool,
             { stepDown: c.stepDown, stepOver: c.stepOver, maxDepth: op.depth, climb: op.climb },
             st,
+            op.rings.length > 0 ? op.rings : undefined,
         );
         // cavity by cavity: each pass from the level above it in the same area
         for (const pass of levelsCut)
