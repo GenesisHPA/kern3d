@@ -81,19 +81,15 @@ export class PathView {
         const from = Math.max(0, this.cursor);
         let best = -1;
         let bestT = 0;
-        let bestD = Number.POSITIVE_INFINITY;
         for (let i = from; i <= last && i < from + 4000; i++) {
             const { d, t } = nearest(segs[i].from, segs[i].to, tool);
-            // the first segment the tool is on wins (a pocket passes the same place on every layer)
+            // only a segment the tool is really on counts, the first one wins (a pocket passes
+            // the same place on every layer); the nearest-but-not-on segment is never taken:
+            // a tool passing above the cuts painted them all done
             if (d < TOOL_ON_PATH) {
                 best = i;
                 bestT = t;
                 break;
-            }
-            if (d < bestD) {
-                bestD = d;
-                best = i;
-                bestT = t;
             }
         }
         if (best < 0) return;
@@ -265,8 +261,8 @@ export class PathView {
     }
 }
 
-/** How close (mm) the reported tool must be to a segment to be on it. */
-const TOOL_ON_PATH = 0.05;
+/** How close (mm) the reported tool must be to a segment to be on it — with room for 1 mm arc chords on small radii. */
+const TOOL_ON_PATH = 0.15;
 
 /** The point of segment a–b nearest to p: its distance and where along the segment (0…1). */
 function nearest(a: Point3, b: Point3, p: Point3): { d: number; t: number } {
