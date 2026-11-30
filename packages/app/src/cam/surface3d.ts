@@ -191,11 +191,61 @@ function cellsRegion(f: HeightField, inside: (k: number) => boolean): Pt[][] {
         ClipperLib.PolyFillType.pftNonZero,
         ClipperLib.PolyFillType.pftNonZero,
     );
-    // the cell staircase smoothed a little (it is within a cell of the true line)
+    // the cell staircase smoothed a little (it is within a cell of the true line), then thinned:
+    // moved in by the tolerance first, so the simplified line never comes nearer the part
+    const tol = Math.min(0.02, f.cell * 0.15);
     return offsetRegion(
         out.map((ring) => ring.map((q) => ({ x: q.X / SCALE, y: q.Y / SCALE }))),
-        -half,
-    );
+        -half - tol,
+    )
+        .map((ring) => simplifyRing(ring, tol))
+        .filter((ring) => ring.length >= 3);
+}
+
+/** A closed ring thinned (Douglas–Peucker): no point left more than `tol` off the line kept. */
+function simplifyRing(ring: Pt[], tol: number): Pt[] {
+    if (ring.length < 8) return ring;
+    const keep = new Uint8Array(ring.length);
+    // split at the point farthest from the first, simplify both halves
+    let far = 0;
+    let fd = -1;
+    for (let i = 1; i < ring.length; i++) {
+        const d = Math.hypot(ring[i].x - ring[0].x, ring[i].y - ring[0].y);
+        if (d > fd) {
+            fd = d;
+            far = i;
+        }
+    }
+    const dp = (a: number, b: number) => {
+        const stack: [number, number][] = [[a, b]];
+        while (stack.length > 0) {
+            const [i, j] = stack.pop()!;
+            keep[i] = 1;
+            keep[j % ring.length] = 1;
+            if (j - i < 2) continue;
+            const p = ring[i];
+            const q = ring[j % ring.length];
+            const dx = q.x - p.x;
+            const dy = q.y - p.y;
+            const len = Math.hypot(dx, dy) || 1e-12;
+            let worst = -1;
+            let wi = -1;
+            for (let k = i + 1; k < j; k++) {
+                const d = Math.abs((ring[k].x - p.x) * dy - (ring[k].y - p.y) * dx) / len;
+                if (d > worst) {
+                    worst = d;
+                    wi = k;
+                }
+            }
+            if (worst > tol) {
+                stack.push([i, wi], [wi, j]);
+            }
+        }
+    };
+    dp(0, far);
+    dp(far, ring.length);
+    const out = ring.filter((_, i) => keep[i] === 1);
+    return out.length >= 3 ? out : ring;
 }
 
 /** The levels from the top down to `bottom`, `step` apart (the last exactly at `bottom`). */
