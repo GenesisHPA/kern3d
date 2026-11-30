@@ -299,16 +299,15 @@ export class Stock3D {
      * and its reported position. The cut follows; a preview running gives way to the job.
      */
     follow(cursor: { index: number; along: number } | undefined, tool: Point3 | undefined) {
+        if (tool) this.realTool = tool;
         if (tool && !this.preview) {
             if (tool.some((v, i) => Math.abs(v - this.tool[i]) > 1e-4)) this.dirty = true;
             this.tool = tool;
         }
         if (!cursor || cursor.index < 0 || !this.stock) return;
-        if (this.preview) {
+        if (this.preview || this.previewShown) {
             // the job started: the preview's cut is not the real one
             this.stopPreview();
-            this.stock.sim.reset();
-            this.applyHeights(true);
         }
         this.stock.sim.advanceTo(cursor.index, cursor.along);
         this.setDrawn(cursor.index);
@@ -331,7 +330,7 @@ export class Stock3D {
 
     /** «Прогон»: the cut from the start by itself, in about half a minute; again — stop. */
     togglePreview() {
-        if (this.preview) {
+        if (this.preview || this.previewShown) {
             this.stopPreview();
             return;
         }
@@ -349,11 +348,26 @@ export class Stock3D {
         this.onPreview?.(true);
     }
 
+    /** The preview over (stopped, or a few seconds after its end): the stock fresh again. */
     private stopPreview() {
-        if (!this.preview) return;
+        this.resetAt = 0;
+        if (!this.preview && !this.previewShown) return;
         this.preview = false;
+        this.previewShown = false;
+        const sim = this.stock?.sim;
+        if (sim) {
+            sim.reset();
+            this.applyHeights(true);
+            this.setDrawn(0);
+        }
+        this.tool = this.realTool;
+        this.dirty = true;
         this.onPreview?.(false);
     }
+    /** The finished preview stays a moment before the stock goes back to fresh. */
+    private previewShown = false;
+    private resetAt = 0;
+    private realTool: Point3 = [0, 0, 5];
 
     /** Called every frame: the preview on, the cut into the mesh now and then, a render if needed. */
     draw() {
@@ -368,8 +382,14 @@ export class Stock3D {
             this.tool = [tip.x, tip.y, tip.z];
             this.setDrawn(sim.progress);
             this.dirty = true;
-            if (sim.done) this.stopPreview();
+            if (sim.done) {
+                // the end shown 4 s, then the stock fresh again
+                this.preview = false;
+                this.previewShown = true;
+                this.resetAt = now + 4000;
+            }
         }
+        if (this.resetAt > 0 && now >= this.resetAt) this.stopPreview();
         this.lastFrame = now;
         if (sim && now - this.meshAt > MESH_EVERY_MS) {
             this.meshAt = now;
