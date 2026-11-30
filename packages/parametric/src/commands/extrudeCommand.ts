@@ -98,6 +98,17 @@ const END_CONDITION_THROUGH_ALL: I18nKeys = "feature.extrude.endCondition.throug
 const THROUGH_ALL_TURN_REACH = 2e-3;
 const END_CONDITION_UP_TO_FACE: I18nKeys = "feature.extrude.endCondition.upToFace";
 const END_CONDITION_UP_TO_VERTEX: I18nKeys = "feature.extrude.endCondition.upToVertex";
+export const SYMMETRIC_TOTAL: I18nKeys = "feature.extrude.symmetricMode.total";
+export const SYMMETRIC_EACH: I18nKeys = "feature.extrude.symmetricMode.each";
+
+/** The panel's hint beside a symmetric depth: what the number amounts to on the part. */
+export function symmetricDepthHint(depth: number | undefined, mode: I18nKeys): string {
+    if (depth === undefined) return "";
+    const format = (value: number) => String(Math.round(Math.abs(value) * 1000) / 1000);
+    return mode === SYMMETRIC_EACH
+        ? I18n.translate("feature.extrude.symmetricHint.each{0}{1}", format(depth), format(depth * 2))
+        : I18n.translate("feature.extrude.symmetricHint.total{0}{1}", format(depth), format(depth / 2));
+}
 
 /** Maps the end-condition dropdown values to the feature's `ExtrudeEndCondition`. */
 const EXTRUDE_END_CONDITIONS: Record<string, ExtrudeEndCondition> = {
@@ -675,6 +686,41 @@ export class ExtrudeFeatureCommand
         this.setProperty("symmetric", value);
         this._dragHandler?.refresh();
         this._endTargetStep?.refreshPreview();
+        this.emitSymmetricHint();
+    }
+
+    /**
+     * What a blind depth means for a symmetric sweep — the whole thickness (depth 10 → ±5, the
+     * default) or each side (depth 10 → ±10). Stored on the feature as `symmetricMode`.
+     */
+    @property("feature.extrude.symmetricMode", {
+        combobox: Combobox.from([SYMMETRIC_TOTAL, SYMMETRIC_EACH] satisfies I18nKeys[]),
+        dependencies: [
+            { property: "symmetric", value: true },
+            { property: "showDepth", value: true },
+        ],
+    })
+    get symmetricMode(): I18nKeys {
+        return this.getPrivateValue("symmetricMode", SYMMETRIC_TOTAL);
+    }
+    set symmetricMode(value: I18nKeys) {
+        this.setProperty("symmetricMode", value);
+        this._dragHandler?.refresh();
+        this._endTargetStep?.refreshPreview();
+        this.emitSymmetricHint();
+    }
+
+    private emitSymmetricHint(): void {
+        this.emitPropertyChanged("symmetricHint", "");
+    }
+
+    /** A symmetric blind sweep whose depth is the whole thickness: each side sweeps half. */
+    private get halfEachSide(): boolean {
+        return (
+            this.symmetric &&
+            this.symmetricMode !== SYMMETRIC_EACH &&
+            this.endCondition === END_CONDITION_BLIND
+        );
     }
 
     /**
@@ -779,11 +825,23 @@ export class ExtrudeFeatureCommand
     }
     set depth(value: ParameterValue) {
         this.setProperty("depth", value);
+        this.emitSymmetricHint();
         // Typed in the panel (the drag's own writes are flagged) — the user's value.
         if (!this._syncingFromDrag) this._depthGiven = true;
         if (!this._dragHandler || this._syncingFromDrag) return;
         const resolved = this.resolveLength(value);
         if (resolved !== undefined) this._dragHandler.setValue(resolved);
+    }
+
+    /** Read-only, live: «всего 10 мм, ±5» / «по 10 мм в обе стороны» beside a symmetric depth. */
+    @property("feature.extrude.symmetricHint", {
+        dependencies: [
+            { property: "symmetric", value: true },
+            { property: "showDepth", value: true },
+        ],
+    })
+    get symmetricHint(): string {
+        return symmetricDepthHint(this.resolveLength(this.depth), this.symmetricMode);
     }
 
     /**
@@ -1026,7 +1084,8 @@ export class ExtrudeFeatureCommand
         if (Math.abs(this.draftAngleValue ?? 0) > Precision.Float) return;
         if (faces.length === 0) return;
         const signed = this.oppositeDirection ? -depth : depth;
-        const ends = this.symmetric ? [signed, -signed] : [signed];
+        const half = this.halfEachSide ? signed / 2 : signed;
+        const ends = this.symmetric ? [half, -half] : [signed];
         this.applyJudgedOperation(this.judgeOperation(faces, anchor, normal, ends));
     }
 
@@ -1508,7 +1567,11 @@ export class ExtrudeFeatureCommand
      */
     private sweepVectorsOf(node: INode, normal: XYZ, dist: number): (face: IFace) => XYZ[] {
         const signedDist = this.oppositeDirection ? -dist : dist;
-        const bothWays = (vec: XYZ) => (this.symmetric ? [vec, vec.multiply(-1)] : [vec]);
+        const bothWays = (vec: XYZ) => {
+            if (!this.symmetric) return [vec];
+            const side = this.halfEachSide ? vec.multiply(0.5) : vec;
+            return [side, side.multiply(-1)];
+        };
         return node instanceof SketchNode
             ? () => bothWays(normal.multiply(signedDist))
             : (face) => bothWays(face.normal(0, 0)[1].multiply(signedDist));
@@ -1703,7 +1766,13 @@ export class ExtrudeFeatureCommand
             ...((endCondition === "upToFace" || endCondition === "upToVertex") && this.endOffset !== 0
                 ? { endOffset: this.endOffset }
                 : {}),
-            ...(this.symmetric ? { symmetric: true } : {}),
+            ...(this.symmetric
+                ? {
+                      symmetric: true,
+                      symmetricMode:
+                          this.symmetricMode === SYMMETRIC_EACH ? ("each" as const) : ("total" as const),
+                  }
+                : {}),
             ...(this.startOffset !== 0 ? { startOffset: this.startOffset } : {}),
             // Straight sides are the feature's default (0); the taper stays a relation.
             ...(this.draftAngle !== 0 ? { draftAngle: this.draftAngle } : {}),

@@ -617,6 +617,19 @@ describe("ParametricBodyNode", () => {
             { key: "depth2", display: "feature.extrude.depth2", value: 0, unit: LENGTH_UNITS },
             { key: "startOffset", display: "option.command.startOffset", value: 0, unit: LENGTH_UNITS },
             { key: "symmetric", display: "option.command.symmetric", value: false },
+            {
+                key: "symmetricMode",
+                display: "feature.extrude.symmetricMode",
+                value: "each",
+                choices: [
+                    { value: "total", display: "feature.extrude.symmetricMode.total" },
+                    { value: "each", display: "feature.extrude.symmetricMode.each" },
+                ],
+                visibleWhen: [
+                    { key: "symmetric", value: true },
+                    { key: "endCondition", value: "blind" },
+                ],
+            },
             { key: "reverse", display: "option.command.oppositeDirection", value: false },
             { key: "draftAngle", display: "feature.extrude.draftAngle", value: 0, unit: ANGLE_UNITS },
         ]);

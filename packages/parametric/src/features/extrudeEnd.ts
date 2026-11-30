@@ -137,6 +137,8 @@ interface ExtrudePlanState {
     readonly reverse: boolean;
     readonly depth2: number | undefined;
     readonly symmetric: boolean;
+    /** A symmetric blind sweep whose depth is the whole thickness: each side gets half. */
+    readonly halfEachSide: boolean;
 }
 
 /**
@@ -208,7 +210,7 @@ function planVectorsOf(plan: ExtrudePlanState, point: XYZ, normal: XYZ): Result<
     const dir = plan.reverse ? base.multiply(-1) : base;
     const sweep = endConditionSweep(plan, point, normal, dir);
     if (!sweep.isOk) return Result.err(sweep.error);
-    const forward = sweep.value.dir.multiply(sweep.value.depth);
+    const forward = sweep.value.dir.multiply(plan.halfEachSide ? sweep.value.depth / 2 : sweep.value.depth);
     const backward =
         plan.depth2 !== undefined
             ? sweep.value.dir.multiply(-plan.depth2)
@@ -246,6 +248,8 @@ export function resolveExtrudePlan(
         reverse,
         depth2,
         symmetric: feature.symmetric === true,
+        halfEachSide:
+            feature.symmetric === true && feature.symmetricMode === "total" && condition === "blind",
         // The start offset rides the UNFLIPPED direction (see `ExtrudeFeatureData.reverse`), so
         // under `reverse` the start plane sits behind the profile plane along the sweep: the
         // offset's component along the sweep direction negates, and subtracting it ADDS it.

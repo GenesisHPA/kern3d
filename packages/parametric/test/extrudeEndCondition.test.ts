@@ -148,6 +148,7 @@ describe("extrude end conditions", () => {
             "depth2",
             "startOffset",
             "symmetric",
+            "symmetricMode",
             "reverse",
             "draftAngle",
         ]);
@@ -172,6 +173,7 @@ describe("extrude end conditions", () => {
             "depth2",
             "startOffset",
             "symmetric",
+            "symmetricMode",
             "reverse",
             "draftAngle",
         ]);
@@ -202,6 +204,7 @@ describe("extrude end conditions", () => {
             "endCondition",
             "startOffset",
             "symmetric",
+            "symmetricMode",
             "reverse",
             "draftAngle",
         ]);

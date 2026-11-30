@@ -139,6 +139,15 @@ export interface ExtrudeFeatureData extends FeatureBase {
      */
     readonly symmetric?: boolean;
     /**
+     * What a blind `depth` means for a `symmetric` sweep. `"total"` — the whole thickness, half
+     * on each side (depth 10 → ±5). Absent or `"each"` — the depth on EACH side (depth 10 →
+     * ±10, 20 in all): the meaning every feature written before the choice existed has, which
+     * is why absence keeps it — a reopened part must not change shape. New extrudes store
+     * `"total"`. The up-to and through-all conditions measure their own reach per side and
+     * ignore it.
+     */
+    readonly symmetricMode?: ExtrudeSymmetricMode;
+    /**
      * Flips the sweep direction (Onshape's Opposite Direction): a blind `depth` reaches
      * to the other side of the profile plane, a `throughAll` condition measures along
      * the flipped direction, and a press-pull sweeps AGAINST the face's outward normal.
@@ -354,6 +363,9 @@ export interface FilletFeatureData extends FeatureBase {
      */
     readonly radius2?: ParameterValue;
 }
+
+/** See `ExtrudeFeatureData.symmetricMode`. */
+export type ExtrudeSymmetricMode = "total" | "each";
 
 /** The chamfer's distance convention — see `distance2`/`angle` for the asymmetric modes. */
 export type ChamferMode = "equal" | "twoDistance" | "distanceAngle";

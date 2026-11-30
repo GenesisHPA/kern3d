@@ -6,6 +6,7 @@ import {
     AUTO_TARGETS,
     BoundingBox,
     CancelableCommand,
+    I18n,
     type I18nKeys,
     type IShape,
     type IStep,
@@ -31,7 +32,13 @@ import {
     TestDocument,
 } from "@chili3d/core/test-utils";
 import { rs } from "@rstest/core";
-import { ExtrudeEndTargetStep, ExtrudeFeatureCommand } from "../../src/commands/extrudeCommand";
+import {
+    ExtrudeEndTargetStep,
+    ExtrudeFeatureCommand,
+    SYMMETRIC_EACH,
+    SYMMETRIC_TOTAL,
+    symmetricDepthHint,
+} from "../../src/commands/extrudeCommand";
 import { dragPlaneOf, ExtrudeDragHandler } from "../../src/commands/extrudeDragStep";
 import type { ExtrudeFeatureData } from "../../src/features/feature";
 import { ParametricBodyNode } from "../../src/parametricBodyNode";
@@ -633,6 +640,7 @@ describe("ExtrudeFeatureCommand consumption", () => {
         try {
             const cmd = new ExtrudeFeatureCommand();
             cmd.symmetric = true;
+            cmd.symmetricMode = SYMMETRIC_EACH;
             const state = {
                 dist: 5,
                 normal: XYZ.unitZ,
@@ -645,6 +653,46 @@ describe("ExtrudeFeatureCommand consumption", () => {
             expect(prismFn).toHaveBeenCalledTimes(2);
             expect((prismFn.mock.calls[0][1] as XYZ).z).toBeCloseTo(5);
             expect((prismFn.mock.calls[1][1] as XYZ).z).toBeCloseTo(-5);
+            expect(meshes.meshes).toEqual([fusedMesh]);
+        } finally {
+            restoreFactory();
+        }
+    });
+
+    test("a symmetric preview of the whole thickness sweeps half each way", () => {
+        const fusedMesh = {
+            range: [],
+            index: new Uint32Array(),
+            position: new Float32Array(),
+            normal: new Float32Array(),
+            uv: new Float32Array(),
+        };
+        const touchingBox = () => new BoundingBox({ x: 0, y: 0, z: 0 }, { x: 2, y: 2, z: 2 });
+        const prisms = [
+            { dispose: rs.fn(), boundingBox: touchingBox },
+            { dispose: rs.fn(), boundingBox: touchingBox },
+        ];
+        const fused = { dispose: rs.fn(), mesh: { faces: fusedMesh, edges: undefined } };
+        const prismFn = rs.fn((_face: any, _vec: XYZ) => Result.ok(prisms.shift()));
+        const restoreFactory = mockShapeFactory({
+            prism: prismFn,
+            booleanFuse: rs.fn(() => Result.ok(fused)),
+        });
+        try {
+            const cmd = new ExtrudeFeatureCommand();
+            cmd.symmetric = true;
+            const state = {
+                dist: 5,
+                normal: XYZ.unitZ,
+                faces: [{ shape: { shapeType: ShapeTypes.face }, transform: Matrix4.identity() }],
+                node: previewSketch(),
+            };
+
+            const meshes = (cmd as any).buildPreview(state);
+
+            expect(prismFn).toHaveBeenCalledTimes(2);
+            expect((prismFn.mock.calls[0][1] as XYZ).z).toBeCloseTo(2.5);
+            expect((prismFn.mock.calls[1][1] as XYZ).z).toBeCloseTo(-2.5);
             expect(meshes.meshes).toEqual([fusedMesh]);
         } finally {
             restoreFactory();
@@ -3337,6 +3385,7 @@ describe("ExtrudeFeatureCommand push-pull operation", () => {
         bodyAt(doc, (point) => point.z >= 140, upperBodyBox());
         const cmd = dragged(app, face);
         cmd.symmetric = true;
+        cmd.symmetricMode = SYMMETRIC_EACH;
 
         // The drag goes down; symmetric lays the other half up into the body.
         (cmd as any).syncPushedOperation(-40);
@@ -3602,5 +3651,34 @@ describe("ExtrudeFeatureCommand push-pull operation", () => {
                 (CancelableCommand as any)._propertiesCache.delete("feature.extrude:operation");
             }
         });
+    });
+});
+
+describe("ExtrudeFeatureCommand symmetric depth", () => {
+    test("new extrudes default to the whole thickness", () => {
+        expect(new ExtrudeFeatureCommand().symmetricMode).toBe(SYMMETRIC_TOTAL);
+    });
+
+    test.each([
+        [SYMMETRIC_TOTAL, "feature.extrude.symmetricHint.total{0}{1}", "10", "5"],
+        [SYMMETRIC_EACH, "feature.extrude.symmetricHint.each{0}{1}", "10", "20"],
+    ] as const)("the hint beside depth 10 reads what the part gets (%s)", (mode, key, a, b) => {
+        expect(symmetricDepthHint(10, mode)).toBe(I18n.translate(key, a, b));
+    });
+
+    test("the hint follows the depth live", () => {
+        const cmd = new ExtrudeFeatureCommand();
+        const changed: string[] = [];
+        cmd.onPropertyChanged((property) => changed.push(String(property)));
+        cmd.symmetric = true;
+        cmd.depth = 12;
+        expect(changed.filter((p) => p === "symmetricHint").length).toBeGreaterThanOrEqual(2);
+        expect(cmd.symmetricHint).toBe(
+            I18n.translate("feature.extrude.symmetricHint.total{0}{1}", "12", "6"),
+        );
+        cmd.symmetricMode = SYMMETRIC_EACH;
+        expect(cmd.symmetricHint).toBe(
+            I18n.translate("feature.extrude.symmetricHint.each{0}{1}", "12", "24"),
+        );
     });
 });

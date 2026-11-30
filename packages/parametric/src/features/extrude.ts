@@ -20,6 +20,7 @@ import {
     completeTrackedHistory,
     type ExtrudeEndCondition,
     type ExtrudeFeatureData,
+    type ExtrudeSymmetricMode,
     type FeatureContext,
     type FeatureHandler,
     type FeatureNodeRef,
@@ -40,6 +41,7 @@ export function findSketch(document: IDocument, id: string): SketchNode | undefi
 }
 
 const END_CONDITIONS: readonly ExtrudeEndCondition[] = ["blind", "throughAll", "upToFace", "upToVertex"];
+const SYMMETRIC_MODES: readonly ExtrudeSymmetricMode[] = ["total", "each"];
 
 const extrudeHandler: FeatureHandler<ExtrudeFeatureData> = {
     display: "command.feature.extrude",
@@ -132,6 +134,20 @@ const extrudeHandler: FeatureHandler<ExtrudeFeatureData> = {
                 unit: LENGTH_UNITS,
             },
             { key: "symmetric", display: "option.command.symmetric", value: feature.symmetric ?? false },
+            {
+                key: "symmetricMode",
+                display: "feature.extrude.symmetricMode",
+                // absent is the meaning the feature was written with before the choice existed
+                value: feature.symmetricMode ?? "each",
+                choices: SYMMETRIC_MODES.map((value) => ({
+                    value,
+                    display: `feature.extrude.symmetricMode.${value}` as const,
+                })),
+                visibleWhen: [
+                    { key: "symmetric", value: true },
+                    { key: "endCondition", value: "blind" },
+                ],
+            },
             { key: "reverse", display: "option.command.oppositeDirection", value: feature.reverse ?? false },
             // Zero means straight sides — the draft row doubles as the switch.
             {
@@ -151,9 +167,18 @@ const extrudeHandler: FeatureHandler<ExtrudeFeatureData> = {
             // tripping the "cannot be both" guard on the next rebuild.
             if (key === "symmetric" && checked) {
                 const { depth2: _, ...rest } = feature;
-                return { ...rest, symmetric: true };
+                // turning it on now is a new choice, made with today's default; a feature that
+                // was already symmetric keeps the mode it was saved with
+                return feature.symmetric === true
+                    ? { ...rest, symmetric: true }
+                    : { ...rest, symmetric: true, symmetricMode: feature.symmetricMode ?? "total" };
             }
             return { ...feature, [key]: checked };
+        }
+        if (key === "symmetricMode") {
+            return SYMMETRIC_MODES.includes(value as ExtrudeSymmetricMode)
+                ? { ...feature, symmetricMode: value as ExtrudeSymmetricMode }
+                : feature;
         }
         if (key === "endCondition") {
             return typeof value === "string" && END_CONDITIONS.includes(value as ExtrudeEndCondition)
