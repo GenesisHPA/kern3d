@@ -601,7 +601,7 @@ describe("ExtrudeDragHandler", () => {
         const view = dragView();
         const pub = rs.spyOn(PubSub.default, "pub").mockImplementation(() => {});
         try {
-            handler.keyDown(view, { key: "2" } as KeyboardEvent);
+            handler.keyDown(view, { key: "2", preventDefault() {} } as unknown as KeyboardEvent);
             const callback = pub.mock.calls.find((x) => x[0] === "showInput")?.[2] as (text: string) => any;
             expect(callback).toBeDefined();
 
@@ -661,7 +661,7 @@ describe("ExtrudeDragHandler", () => {
 
     test("Escape cancels the step", () => {
         const handler = new ExtrudeDragHandler(doc, controller, dragData());
-        handler.keyDown(dragView(), { key: "Escape" } as KeyboardEvent);
+        handler.keyDown(dragView(), { key: "Escape", preventDefault() {} } as unknown as KeyboardEvent);
         expect(controller.result?.status).toBe("cancel");
     });
 
@@ -864,7 +864,10 @@ describe("ExtrudeDragStep", () => {
 
         const controller = new AsyncController();
         const promise = step.execute(doc, controller);
-        captured!.keyDown(createHandlerMockView({ document: doc }), { key: "Escape" } as KeyboardEvent);
+        captured!.keyDown(createHandlerMockView({ document: doc }), {
+            key: "Escape",
+            preventDefault() {},
+        } as unknown as KeyboardEvent);
 
         expect(await promise).toBeUndefined();
     });
@@ -950,7 +953,10 @@ describe("ExtrudeDragStep", () => {
         const controller = new AsyncController();
         const promise = step.execute(doc, controller);
         expect(pickAsync).toHaveBeenCalledTimes(1);
-        captured!.keyDown(createHandlerMockView({ document: doc }), { key: "Escape" } as KeyboardEvent);
+        captured!.keyDown(createHandlerMockView({ document: doc }), {
+            key: "Escape",
+            preventDefault() {},
+        } as unknown as KeyboardEvent);
 
         expect(await promise).toBeUndefined();
     });

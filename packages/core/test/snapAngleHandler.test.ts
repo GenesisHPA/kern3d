@@ -56,7 +56,7 @@ describe("AngleSnapEventHandler", () => {
         });
 
         const handler = new AngleSnapEventHandler(document, controller, center, p1, snapPointData);
-        handler.keyDown(view, { key: "Escape" } as KeyboardEvent);
+        handler.keyDown(view, { key: "Escape", preventDefault() {} } as unknown as KeyboardEvent);
 
         expect(gotCancelled).toBe(true);
     });
@@ -68,7 +68,7 @@ describe("AngleSnapEventHandler", () => {
         const view = createHandlerMockView();
 
         const handler = new AngleSnapEventHandler(document, controller, center, p1, snapPointData);
-        handler.keyDown(view, { key: "4" } as KeyboardEvent);
+        handler.keyDown(view, { key: "4", preventDefault() {} } as unknown as KeyboardEvent);
 
         expect(handler.state).toBe("inputing");
     });

@@ -346,7 +346,7 @@ describe("SketchEditor rubber-band box selection", () => {
             const boxId = displayed.at(-1)!.id;
             update.mockClear();
 
-            handler.keyDown(view, { key: "Escape" } as KeyboardEvent);
+            handler.keyDown(view, { key: "Escape", preventDefault() {} } as unknown as KeyboardEvent);
 
             expect(removed).toContain(boxId);
             expect(update).toHaveBeenCalled();

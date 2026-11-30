@@ -202,7 +202,7 @@ describe("SketchPlaneOffsetHandler", () => {
             if (event === "showInput") showInput = args[1] as (text: string) => unknown;
         });
 
-        handler.keyDown(dragView(), { key: "4" } as KeyboardEvent);
+        handler.keyDown(dragView(), { key: "4", preventDefault() {} } as unknown as KeyboardEvent);
         const result = showInput!("42");
 
         expect(onOffset).toHaveBeenCalledWith(42);
@@ -220,7 +220,7 @@ describe("SketchPlaneOffsetHandler", () => {
             if (event === "showInput") showInput = args[1] as (text: string) => unknown;
         });
 
-        handler.keyDown(dragView(), { key: "5" } as KeyboardEvent);
+        handler.keyDown(dragView(), { key: "5", preventDefault() {} } as unknown as KeyboardEvent);
         const result = showInput!("abc");
 
         expect((result as any).isOk).toBe(false);
@@ -256,7 +256,7 @@ describe("SketchPlaneOffsetHandler", () => {
     test("Escape cancels", () => {
         const handler = new SketchPlaneOffsetHandler(doc, controller, offsetData());
 
-        handler.keyDown(dragView(), { key: "Escape" } as KeyboardEvent);
+        handler.keyDown(dragView(), { key: "Escape", preventDefault() {} } as unknown as KeyboardEvent);
 
         expect(controller.result?.status).toBe("cancel");
         handler.dispose();
@@ -351,7 +351,10 @@ describe("SketchPlaneOffsetStep", () => {
 
         const step = new SketchPlaneOffsetStep("prompt.dragToOffset", () => ({ basePlane: Plane.XY }));
         const promise = step.execute(doc, controller);
-        captured!.keyDown(createHandlerMockView({ document: doc }), { key: "Escape" } as KeyboardEvent);
+        captured!.keyDown(createHandlerMockView({ document: doc }), {
+            key: "Escape",
+            preventDefault() {},
+        } as unknown as KeyboardEvent);
 
         expect(await promise).toBeUndefined();
     });

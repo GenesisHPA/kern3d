@@ -952,7 +952,7 @@ describe("SketchTransformCommand", () => {
                 // hovering the origin makes it the handle a digit would be typed for — and the
                 // origin has no number to take, so the scale must not be the one that answers
                 session.pointerMove(fakeView(), pointerAt(base.x, base.y));
-                session.keyDown(fakeView(), { key: "3" } as KeyboardEvent);
+                session.keyDown(fakeView(), { key: "3", preventDefault() {} } as unknown as KeyboardEvent);
                 expect(typed).toBeDefined();
                 typed!("3");
 

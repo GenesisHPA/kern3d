@@ -62,6 +62,12 @@ export class Input extends HTMLElement implements IDisposable {
         this.textbox.focus();
     }
 
+    /** The caret after the text, so typing continues the number (Firefox focuses with it at the start). */
+    caretToEnd() {
+        const end = this.textbox.value.length;
+        this.textbox.setSelectionRange(end, end);
+    }
+
     /** Takes the whole text, so the next thing typed replaces it rather than landing inside it. */
     selectAll() {
         this.textbox.select();

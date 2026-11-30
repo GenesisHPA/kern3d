@@ -136,7 +136,7 @@ function primeOption(name: string, value: unknown): () => void {
 
 /** Escape, which is how the tool is told to stop — it stays up after every placement. */
 function pressEscape(handler: SketchEventHandler, view: IView) {
-    handler.keyDown(view, { key: "Escape" } as KeyboardEvent);
+    handler.keyDown(view, { key: "Escape", preventDefault() {} } as unknown as KeyboardEvent);
 }
 
 // The mock view maps screen (x, y) to world (x - 400, 300 - y, 0) on the XY plane, one

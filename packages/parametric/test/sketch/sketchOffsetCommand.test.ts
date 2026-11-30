@@ -413,7 +413,10 @@ describe("SketchOffsetCommand", () => {
             editor.scripts.push((session, editor) => {
                 session.pointerDown(fakeView(), releaseEvent());
                 session.pointerMove(fakeView(), releaseEvent());
-                session.keyDown(fakeView(), { key: "Delete" } as KeyboardEvent);
+                session.keyDown(fakeView(), {
+                    key: "Delete",
+                    preventDefault() {},
+                } as unknown as KeyboardEvent);
                 editor.selected.push(line);
                 session.pointerUp(fakeView(), releaseEvent());
                 session.setValue(1);

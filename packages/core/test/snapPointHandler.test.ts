@@ -65,7 +65,7 @@ describe("PointSnapEventHandler", () => {
         const view = createHandlerMockView();
 
         handler.pointerMove(view, createPointerEvent());
-        handler.keyDown(view, { key: "Escape" } as KeyboardEvent);
+        handler.keyDown(view, { key: "Escape", preventDefault() {} } as unknown as KeyboardEvent);
 
         expect(handler.state).toBe("cancelled");
         expect(gotCancelled).toBe(true);
@@ -194,7 +194,7 @@ describe("PointSnapEventHandler", () => {
                 point: new XYZ({ x: 10, y: 0, z: 0 }),
             };
 
-            handler.keyDown(view, { key: "5" } as KeyboardEvent);
+            handler.keyDown(view, { key: "5", preventDefault() {} } as unknown as KeyboardEvent);
             expect(handler.state).toBe("inputing");
             expect(submit).toBeDefined();
 
@@ -298,7 +298,7 @@ describe("SnapPointOnAxisEventHandler", () => {
         });
 
         const handler = new SnapPointOnAxisEventHandler(document, controller, pointData);
-        handler.keyDown(view, { key: "Escape" } as KeyboardEvent);
+        handler.keyDown(view, { key: "Escape", preventDefault() {} } as unknown as KeyboardEvent);
 
         expect(gotCancelled).toBe(true);
     });

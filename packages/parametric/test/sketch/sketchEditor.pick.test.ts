@@ -92,7 +92,10 @@ describe("SketchEditor picking", () => {
             editor.solver.addLine(0, 0, 10, 0);
 
             const promise = editor.pickPoint("prompt.pickSketchPoint");
-            (doc.visual.eventHandler as SketchEventHandler).keyDown(view, { key: "Escape" } as KeyboardEvent);
+            (doc.visual.eventHandler as SketchEventHandler).keyDown(view, {
+                key: "Escape",
+                preventDefault() {},
+            } as unknown as KeyboardEvent);
 
             await expect(promise).resolves.toBeUndefined();
             expect(SketchEditor.getActive()).toBe(editor);
@@ -107,7 +110,10 @@ describe("SketchEditor picking", () => {
         try {
             const node = new SketchNode({ document: doc, plane: Plane.XY });
             SketchEditor.enter(node);
-            (doc.visual.eventHandler as SketchEventHandler).keyDown(view, { key: "Escape" } as KeyboardEvent);
+            (doc.visual.eventHandler as SketchEventHandler).keyDown(view, {
+                key: "Escape",
+                preventDefault() {},
+            } as unknown as KeyboardEvent);
             expect(SketchEditor.getActive()).toBeUndefined();
         } finally {
             restoreFactory();
@@ -630,7 +636,7 @@ describe("SketchEditor element picking", () => {
         const { editor, view, handler, restoreFactory } = setupLine();
         try {
             const promise = editor.pickElement("prompt.pickDimension");
-            handler.keyDown(view, { key: "Escape" } as KeyboardEvent);
+            handler.keyDown(view, { key: "Escape", preventDefault() {} } as unknown as KeyboardEvent);
 
             await expect(promise).resolves.toBeUndefined();
             expect(editor.isPicking).toBe(false);

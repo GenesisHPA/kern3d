@@ -316,7 +316,7 @@ describe("ShowPropertyEventHandler dimension dragging", () => {
         handler.pointerMove(view, pointer(520, 380));
         expect(node.textPoint).not.toEqual(text);
 
-        handler.keyDown(view, { key: "Escape" } as KeyboardEvent);
+        handler.keyDown(view, { key: "Escape", preventDefault() {} } as unknown as KeyboardEvent);
         handler.pointerUp(view, pointer(520, 380));
 
         expect(node.textPoint).toEqual(text);
@@ -414,7 +414,7 @@ describe("ShowPropertyEventHandler dimension dragging", () => {
 
         h.pointerDown(view, pointer(GRIP_START.x + 2, GRIP_START.y - 1));
         h.pointerMove(view, pointer(450, 350));
-        h.keyDown(view, { key: "Escape" } as KeyboardEvent);
+        h.keyDown(view, { key: "Escape", preventDefault() {} } as unknown as KeyboardEvent);
 
         expect(clear).toHaveBeenCalledTimes(1);
         h.dispose();

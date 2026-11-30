@@ -115,7 +115,7 @@ describe("SnapEventHandler — base class behaviour", () => {
         test("should transition to cancelled on Escape", () => {
             const handler = new PointSnapEventHandler(document, controller, {});
             const view = createHandlerMockView();
-            handler.keyDown(view, { key: "Escape" } as KeyboardEvent);
+            handler.keyDown(view, { key: "Escape", preventDefault() {} } as unknown as KeyboardEvent);
             expect(handler.state).toBe("cancelled");
         });
 
@@ -145,8 +145,8 @@ describe("SnapEventHandler — base class behaviour", () => {
 
             const handler = new PointSnapEventHandler(document, controller, {});
             const view = createHandlerMockView();
-            handler.keyDown(view, { key: "Escape" } as KeyboardEvent);
-            handler.keyDown(view, { key: "Escape" } as KeyboardEvent);
+            handler.keyDown(view, { key: "Escape", preventDefault() {} } as unknown as KeyboardEvent);
+            handler.keyDown(view, { key: "Escape", preventDefault() {} } as unknown as KeyboardEvent);
             expect(cancelCount).toBe(1);
         });
 
@@ -221,7 +221,15 @@ describe("SnapEventHandler — base class behaviour", () => {
                 refPoint: () => XYZ.zero,
             });
             const view = createHandlerMockView();
-            handler.keyDown(view, { key: "5" } as KeyboardEvent);
+            let prevented = false;
+            handler.keyDown(view, {
+                key: "5",
+                preventDefault: () => {
+                    prevented = true;
+                },
+            } as unknown as KeyboardEvent);
+            // the digit is the box's, not the browser's (Firefox's find-as-you-type would take it)
+            expect(prevented).toBe(true);
             expect(handler.state).toBe("inputing");
         });
 
@@ -231,7 +239,7 @@ describe("SnapEventHandler — base class behaviour", () => {
                 refPoint: () => XYZ.zero,
             });
             const view = createHandlerMockView();
-            handler.keyDown(view, { key: "#" } as KeyboardEvent);
+            handler.keyDown(view, { key: "#", preventDefault() {} } as unknown as KeyboardEvent);
             expect(handler.state).toBe("inputing");
         });
 
@@ -241,7 +249,7 @@ describe("SnapEventHandler — base class behaviour", () => {
                 refPoint: () => XYZ.zero,
             });
             const view = createHandlerMockView();
-            handler.keyDown(view, { key: "-" } as KeyboardEvent);
+            handler.keyDown(view, { key: "-", preventDefault() {} } as unknown as KeyboardEvent);
             expect(handler.state).toBe("inputing");
         });
 
@@ -251,7 +259,7 @@ describe("SnapEventHandler — base class behaviour", () => {
                 refPoint: () => XYZ.zero,
             });
             const view = createHandlerMockView();
-            handler.keyDown(view, { key: "a" } as KeyboardEvent);
+            handler.keyDown(view, { key: "a", preventDefault() {} } as unknown as KeyboardEvent);
             expect(handler.state).toBe("idle");
         });
     });
@@ -390,7 +398,7 @@ describe("SnapEventHandler — base class behaviour", () => {
             };
             const handler = new PointSnapEventHandler(document, controller, pointData);
             const view = createHandlerMockView();
-            handler.keyDown(view, { key: "Tab" } as KeyboardEvent);
+            handler.keyDown(view, { key: "Tab", preventDefault() {} } as unknown as KeyboardEvent);
             expect(callbackCalled).toBe(true);
         });
     });

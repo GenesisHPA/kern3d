@@ -52,7 +52,7 @@ describe("SnapLengthAtAxisHandler", () => {
         });
 
         const handler = new SnapLengthAtAxisHandler(document, controller, lengthData);
-        handler.keyDown(view, { key: "Escape" } as KeyboardEvent);
+        handler.keyDown(view, { key: "Escape", preventDefault() {} } as unknown as KeyboardEvent);
 
         expect(gotCancelled).toBe(true);
     });
@@ -65,7 +65,7 @@ describe("SnapLengthAtAxisHandler", () => {
         const view = createHandlerMockView();
 
         const handler = new SnapLengthAtAxisHandler(document, controller, lengthData);
-        handler.keyDown(view, { key: "1" } as KeyboardEvent);
+        handler.keyDown(view, { key: "1", preventDefault() {} } as unknown as KeyboardEvent);
 
         expect(handler.state).toBe("inputing");
     });
@@ -136,7 +136,7 @@ describe("SnapLengthAtPlaneHandler", () => {
         });
 
         const handler = new SnapLengthAtPlaneHandler(document, controller, lengthData);
-        handler.keyDown(view, { key: "Escape" } as KeyboardEvent);
+        handler.keyDown(view, { key: "Escape", preventDefault() {} } as unknown as KeyboardEvent);
 
         expect(gotCancelled).toBe(true);
     });

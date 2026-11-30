@@ -350,6 +350,9 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
 
     private handleNumericInput(view: IView, event: KeyboardEvent) {
         if (!["#", "-", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].includes(event.key)) return;
+        // The key is ours: without this Firefox's «search for text when you start typing» takes
+        // the digit (and the ones after it) into its find bar, and the box never sees them.
+        event.preventDefault();
 
         this._state = "inputing";
         PubSub.default.pub("showInput", event.key, (text: string) => {

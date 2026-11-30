@@ -71,12 +71,19 @@ export class Flyout extends HTMLElement {
         this._input.onCompleted(this.clearInput);
         this._onInputClose = options?.onClose;
         this.append(this._input);
-        setTimeout(() => {
-            // a readout leaves the keys where they are: nothing to focus, nothing to select
-            if (options?.takeFocus === false) return;
-            this._input?.focus();
-            if (options?.selectAll) this._input?.selectAll();
-        });
+        // a readout leaves the keys where they are: nothing to focus, nothing to select
+        if (options?.takeFocus === false) return;
+        const take = () => {
+            if (this._input === undefined) return;
+            this._input.focus();
+            if (options?.selectAll) this._input.selectAll();
+            else this._input.caretToEnd();
+        };
+        // At once, so the next digit typed lands in the box rather than on the page (Firefox
+        // keeps no key back while a timer is pending); again after the frame, for a browser
+        // that does not focus an element in the same task it was attached in.
+        take();
+        setTimeout(take);
     };
 
     private readonly updateInput = (text: string) => {
