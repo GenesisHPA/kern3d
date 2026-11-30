@@ -219,11 +219,35 @@ export class CamView {
             "position:relative;width:100%;margin:0;background:transparent;cursor:pointer";
         this.timeline.setAttribute("aria-label", t("mill.timeline"));
         this.timeline.title = t("mill.timeline");
+        // Dragging the timeline: the playback stops (it moved the thumb back every frame), forward
+        // follows at once, backward (the stock cut again from the start) at most every 150 ms,
+        // and the exact place when the thumb is let go.
         let pending = 0;
-        this.timeline.addEventListener("input", () => {
-            // coalesce the drag into one seek per frame
+        let lastBack = 0;
+        const target = () => Number(this.timeline.value);
+        this.timeline.addEventListener("pointerdown", () => {
+            this.scrubbing = true;
+            this.playing = false;
+        });
+        const release = () => {
+            if (!this.scrubbing) return;
+            this.scrubbing = false;
             cancelAnimationFrame(pending);
-            pending = requestAnimationFrame(() => this.seek(Number(this.timeline.value)));
+            this.seek(target());
+        };
+        this.timeline.addEventListener("pointerup", release);
+        this.timeline.addEventListener("pointercancel", release);
+        this.timeline.addEventListener("change", release);
+        this.timeline.addEventListener("input", () => {
+            this.playing = false;
+            cancelAnimationFrame(pending);
+            pending = requestAnimationFrame(() => {
+                const back = target() < (this.sim?.progress ?? 0);
+                const now = performance.now();
+                if (back && this.scrubbing && now - lastBack < 150) return;
+                if (back) lastBack = now;
+                this.seek(target());
+            });
         });
         bar.append(this.timeTrack, this.timeline);
         this.element.append(this.viewButtons, this.readout, bar);
@@ -296,8 +320,10 @@ export class CamView {
         ]
             .filter((x) => x)
             .join("\n");
-        this.timeline.value = String(s.progress);
+        // not under the hand: the thumb stays where it is dragged to
+        if (!this.scrubbing) this.timeline.value = String(s.progress);
     }
+    private scrubbing = false;
 
     // ---- scene -----------------------------------------------------------------------------------
 
