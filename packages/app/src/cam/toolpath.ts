@@ -617,7 +617,7 @@ function helixMoves(op: CamOperation, tool: CamTool, h: Heights, stepDown: numbe
     if (finishOnly) {
         const segs = Math.max(48, Math.ceil((2 * Math.PI * radius) / 0.3));
         const reach = tool.fluteLength > 0 ? tool.fluteLength : op.depth;
-        const zs = levelsFrom(0, op.depth, reach);
+        const zs = levelsFrom(Math.max(0, Math.min(op.startDepth ?? 0, op.depth)), op.depth, reach);
         for (const c of op.points) {
             const ring: Pt[] = Array.from({ length: segs }, (_, i) => ({
                 x: c.x + radius * Math.cos((i / segs) * 2 * Math.PI),

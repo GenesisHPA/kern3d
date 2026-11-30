@@ -349,8 +349,27 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
     // the holes: drilled (a drill of their size), bored in a helix (round, a cutter fits), or
     // cut round inside (the rest)
     const drillOps = new Map<string, Pt[]>();
-    const helixOps = new Map<string, { tool: CamTool; d: number; points: Pt[] }>();
+    const helixOps = new Map<string, { tool: CamTool; d: number; at: number; points: Pt[] }>();
     const windows: Pt[][] = [];
+    // where each hole opens: the floor round it (a hole in a pocket's floor opens at that floor's
+    // depth — the pocket is milled down to it first, then the hole from there); 0 — the top
+    const openAt = new Map<Pt[], number>();
+    const ascending = [...r.levels].sort((a, b) => a.z - b.z);
+    for (const h of r.holes) {
+        const out = offsetRegion([h], 0.3).find((q) => ringArea(q) > 0);
+        const probe = out?.[0];
+        let depth = 0;
+        if (probe)
+            for (const l of ascending) {
+                let inside = false;
+                for (const ring of l.region) if (inRingPt(probe, ring)) inside = !inside;
+                if (inside) {
+                    depth = r.max[2] - l.z;
+                    break;
+                }
+            }
+        openAt.set(h, depth);
+    }
     for (const h of r.holes) {
         const c = circleOf(h);
         // drilled only where the tools hold a drill of exactly its size and no cutter bores it
@@ -364,8 +383,9 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
         }
         const borer = c && mills.find((t) => t.diameter <= c.d * 0.8 && t.diameter >= c.d * 0.3);
         if (c && borer) {
-            const key = `${borer.id}|${c.d.toFixed(2)}`;
-            const e = helixOps.get(key) ?? { tool: borer, d: c.d, points: [] };
+            const at = openAt.get(h) ?? 0;
+            const key = `${borer.id}|${c.d.toFixed(2)}|${at.toFixed(2)}`;
+            const e = helixOps.get(key) ?? { tool: borer, d: c.d, at, points: [] };
             e.points.push({ x: c.x + shift[0], y: c.y + shift[1] });
             helixOps.set(key, e);
             continue;
@@ -406,7 +426,11 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
     let above = 0;
     for (const level of r.levels) {
         const depth = r.max[2] - level.z;
-        let area = union(level.region, windows);
+        // the holes opening at this level's floor or deeper: their column above cleared with it
+        let area = union(
+            level.region,
+            r.holes.filter((h) => (openAt.get(h) ?? 0) >= depth - 0.005),
+        );
         const tool = millFor(area) ?? mills[0];
         if (!tool) break;
         // an open step: let it out past the part's edge, so the tool runs off the side
@@ -486,7 +510,8 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
         }
         const c = circleOf(h);
         const name = c ? `Отверстие ⌀${fmt(c.d)}` : "Окно насквозь";
-        // from the top: one narrower than the pockets' cutter was not cleared with them
+        // from the floor it opens at (the pocket above went down to it first)
+        const at = openAt.get(h) ?? 0;
         roughing.push({
             ...base,
             name: `${name}: черновая`,
@@ -494,6 +519,7 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
             side: "inside",
             toolId: tool.id,
             depth: thick + 0.3,
+            startDepth: at > 0 ? at : undefined,
             rings: move([h]),
         });
         finishing.push({
@@ -503,6 +529,7 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
             side: "inside",
             toolId: tool.id,
             depth: thick + 0.3,
+            startDepth: at > 0 ? at : undefined,
             finishPasses: 1,
             finishOnly: true,
             ramp: false,
@@ -545,10 +572,12 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
         // roughed in a helix leaving the allowance; finished round in the finishing stage
         holes.push({
             ...base,
-            name: `Отверстие ⌀${fmt(e.d)} по спирали × ${e.points.length}: черновая`,
+            name: `Отверстие ⌀${fmt(e.d)}${e.at > 0 ? ` с −${fmt(e.at)}` : ""} по спирали × ${e.points.length}: черновая`,
             kind: "helix",
             toolId: e.tool.id,
             depth: thick + 0.3,
+            // from the floor the hole opens at: the level's pocket went down to it first
+            startDepth: e.at > 0 ? e.at : undefined,
             holeDiameter: e.d,
             // a gentle helix: a quarter of the cutter's diameter per turn
             stepDown: Math.max(0.2, e.tool.diameter / 4),
@@ -557,10 +586,11 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
         });
         finishing.push({
             ...base,
-            name: `Отверстие ⌀${fmt(e.d)} × ${e.points.length}: чистовая`,
+            name: `Отверстие ⌀${fmt(e.d)}${e.at > 0 ? ` с −${fmt(e.at)}` : ""} × ${e.points.length}: чистовая`,
             kind: "helix",
             toolId: e.tool.id,
             depth: thick + 0.3,
+            startDepth: e.at > 0 ? e.at : undefined,
             holeDiameter: e.d,
             finishPasses: 1,
             finishOnly: true,
