@@ -422,6 +422,13 @@
     gap: 8px;
     box-sizing: border-box;
     width: 100%;
+    /* Pinned to the bottom of the panel: a long panel (Move/Copy, a pattern) scrolls its
+       parameters under the OK/Cancel row instead of scrolling the row out of sight. */
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    margin-top: auto;
+    background-color: var(--panel-background-color);
 }
 
 .docked .selectionInfo {
