@@ -4,6 +4,7 @@
 import { withoutSpindle } from "./camRun";
 import { type CamTool, isKnife } from "./camTools";
 import { knifeCanDo } from "./dragKnife";
+import type { HeightField } from "./surface3d";
 import { type CamOperation, cutData, type Heights, type MillMove, operationMoves } from "./toolpath";
 
 /** The milling machine: what the G-code may use. */
@@ -96,6 +97,8 @@ export function millProgram(
     ops: readonly CamOperation[],
     tools: readonly CamTool[],
     m: MillMachine,
+    /** The part's surface for 3D operations (from the body the job was read from). */
+    surface?: HeightField,
 ): MillProgram {
     const post = POSTS[m.post] ?? POSTS.grbl;
     const knife = isKnifeJob(ops, tools);
@@ -128,7 +131,7 @@ export function millProgram(
             skipped.push({ op, reason: "knifeOp" });
             continue;
         }
-        const list = operationMoves(op, t, m.heights);
+        const list = operationMoves(op, t, m.heights, surface);
         if (list.length === 0) {
             skipped.push({ op, reason: "noGeometry" });
             continue;

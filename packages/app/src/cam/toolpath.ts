@@ -4,6 +4,7 @@
 import { type CamTool, isKnife, knifeOf } from "./camTools";
 import { knifeCanDo, knifeLineMoves, knifeRingMoves } from "./dragKnife";
 import { offsetRegion, oriented, type Pt, region, ringLength } from "./offset";
+import { finish3d, type HeightField, rough3d, tipHeights } from "./surface3d";
 
 /**
  * 2.5D milling operations: a profile (a part cut out, on, outside or inside its outline), a
@@ -20,6 +21,8 @@ export const OPERATION_KINDS = [
     "thread",
     "chamfer",
     "vcarve",
+    "rough3d",
+    "finish3d",
 ] as const;
 export type OperationKind = (typeof OPERATION_KINDS)[number];
 export const PROFILE_SIDES = ["outside", "inside", "on"] as const;
@@ -87,6 +90,8 @@ export interface CamOperation {
      * already cleared starts there, not at the top; undefined or 0 — the top.
      */
     startDepth?: number;
+    /** 3D finishing: the rows run along Y (else along X). */
+    alongY?: boolean;
 }
 
 export interface MillMove {
@@ -290,7 +295,13 @@ function closedRings(rings: readonly Pt[][]): Pt[][] {
  * The tool's moves for one operation. Climb milling on an outline outside means going round
  * clockwise (the cutter turning clockwise from above), counter-clockwise inside and in pockets.
  */
-export function operationMoves(op: CamOperation, tool: CamTool, h: Heights): MillMove[] {
+export function operationMoves(
+    op: CamOperation,
+    tool: CamTool,
+    h: Heights,
+    /** The part's surface (3D roughing / finishing): from the body the job was read from. */
+    surface?: HeightField,
+): MillMove[] {
     if (isKnife(tool)) return knifeMoves(op, tool, h);
     const c = cutData(op, tool);
     // where the material starts: a profile / pocket under a level already cleared
@@ -317,6 +328,37 @@ export function operationMoves(op: CamOperation, tool: CamTool, h: Heights): Mil
         return path.moves;
     }
     if (op.kind === "facing") return facingMoves(op, tool, h, zs, c.stepOver);
+    if (op.kind === "rough3d" || op.kind === "finish3d") {
+        if (!surface) return [];
+        const tips = tipHeights(surface, tool, Math.max(0, op.allowance));
+        if (op.kind === "finish3d")
+            return finish3d(
+                surface,
+                tips,
+                tool,
+                { stepOver: c.stepOver, maxDepth: op.depth, alongY: op.alongY === true },
+                h.safeZ,
+            );
+        const st = {
+            minX: surface.minX + 10,
+            minY: surface.minY + 10,
+            width: (surface.cols - 1) * surface.cell - 20,
+            height: (surface.rows - 1) * surface.cell - 20,
+        };
+        const levelsCut = rough3d(
+            surface,
+            tips,
+            tool,
+            { stepDown: c.stepDown, stepOver: c.stepOver, maxDepth: op.depth, climb: op.climb },
+            st,
+        );
+        let from = 0;
+        for (const l of levelsCut) {
+            for (const r of l.rounds.flat()) cutRing(path, r, [l.z], { ramp: op.ramp, from });
+            from = l.z;
+        }
+        return path.moves;
+    }
     if (op.kind === "helix" || op.kind === "thread") return helixMoves(op, tool, h, c.stepDown);
     if (op.kind === "chamfer") return chamferMoves(op, tool, h);
     if (op.kind === "vcarve") return vcarveMoves(op, tool, h);

@@ -22,6 +22,8 @@ export const OP_COLORS: Record<string, number> = {
     facing: 0x0c8599,
     helix: 0x5c7cfa,
     thread: 0x868e96,
+    rough3d: 0xa9e34b,
+    finish3d: 0x22b8cf,
 };
 const RAPID = 0xff6b6b;
 const PLUNGE = 0xffd43b;

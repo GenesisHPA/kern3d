@@ -92,6 +92,8 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
     if (!Number.isFinite(min[0])) return undefined;
     // floors by their height (to 0.01 mm): their triangles seen from above
     const floors = new Map<number, Pt[][]>();
+    // every triangle looking up at all (floors, slopes, domes): the part seen from above
+    const seen: Pt[][] = [];
     let other = 0;
     for (const f of mesh.faces) {
         let nz = 0;
@@ -115,6 +117,12 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
             const n3 = ux * vy - uy * vx;
             const l = Math.hypot(nx, ny, n3);
             if (l < 1e-12) continue;
+            if (n3 / l > 0.01)
+                seen.push([
+                    { x: p[a], y: p[a + 1] },
+                    { x: p[b], y: p[b + 1] },
+                    { x: p[c], y: p[c + 1] },
+                ]);
             if (n3 / l < COS_FLAT) up = false;
             if (Math.abs(n3 / l) > SIN_UPRIGHT) upright = false;
             nz += n3;
@@ -134,12 +142,12 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
             floors.set(z, list);
         } else if (!upright && !(nz / len < -COS_FLAT)) other++; // the bottom (facing down) is fine
     }
-    if (floors.size === 0) return undefined;
+    if (floors.size === 0 && seen.length === 0) return undefined;
     const zs = [...floors.keys()].sort((a, b) => b - a);
     const regionOf = new Map<number, Pt[][]>();
     for (const z of zs) regionOf.set(z, tidy(union(floors.get(z)!)));
-    // the part from above: all the floors together; its holes go right through
-    const all = tidy(union(zs.flatMap((z) => regionOf.get(z)!)));
+    // the part from above: everything looking up; its holes go right through
+    const all = tidy(union(seen));
     const outer = all.filter((r) => ringArea(r) > 0);
     const holes = all.filter((r) => ringArea(r) < 0).map((r) => [...r].reverse());
     const levels: SolidLevel[] = [];
@@ -226,7 +234,36 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
     // the other holes are cleared with the pockets (from the top down to the lowest level)
     const openHoles = r.holes.filter((h) => !drilled.includes(h));
     let above = 0;
-    for (const level of r.levels) {
+    // slopes or curves: the whole top is milled in 3D (roughing, then finishing in rows)
+    const threeD = r.other > 0;
+    if (threeD) {
+        const rougher = mills.find((t) => t.diameter <= 6) ?? mills[0];
+        const ball = tools.find((t) => t.kind === "ball") ?? mills.at(-1);
+        if (rougher)
+            ops.push({
+                ...base,
+                name: "3D черновая",
+                kind: "rough3d",
+                toolId: rougher.id,
+                depth: thick,
+                allowance: 0.3,
+                finishPasses: 0,
+                rings: [],
+            });
+        if (ball)
+            ops.push({
+                ...base,
+                name: "3D чистовая",
+                kind: "finish3d",
+                toolId: ball.id,
+                depth: thick,
+                allowance: 0,
+                ramp: false,
+                finishPasses: 0,
+                rings: [],
+            });
+    }
+    for (const level of threeD ? [] : r.levels) {
         const depth = r.max[2] - level.z;
         let area = union(level.region, openHoles);
         // an open step: let it out past the part's edge, so the tool runs off the side

@@ -76,6 +76,7 @@ export function parseOperation(raw: any): CamOperation | undefined {
         floorAllowance: opt(raw.floorAllowance),
         springPass: raw.springPass === true ? true : undefined,
         startDepth: opt(raw.startDepth),
+        alongY: raw.alongY === true ? true : undefined,
         tabs: {
             count: Math.max(0, Math.round(num(raw.tabs?.count, 0))),
             width: num(raw.tabs?.width, 4),

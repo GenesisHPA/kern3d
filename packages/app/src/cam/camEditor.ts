@@ -26,6 +26,7 @@ import { knifeCanDo } from "./dragKnife";
 import { jobFromSolid, readSolid } from "./fromSolid";
 import type { Pt } from "./offset";
 import { ringArea } from "./offset";
+import { type HeightField, heightField } from "./surface3d";
 import { type CamOperation, OPERATION_KINDS, type OperationKind, PROFILE_SIDES } from "./toolpath";
 import { commandFrames, VFD_PRESETS, VfdSpindle, type VfdTransport } from "./vfd";
 
@@ -80,6 +81,8 @@ const KIND_ICON: Record<OperationKind, string> = {
     thread: "⧖",
     chamfer: "◺",
     vcarve: "V",
+    rough3d: "⛰",
+    finish3d: "≋",
 };
 
 /** A bar button with a glyph before its label. */
@@ -210,7 +213,22 @@ export class MillEditor {
     }
 
     private program() {
-        return millProgram(this.data.operations, this.data.tools, this.data.machine);
+        return millProgram(this.data.operations, this.data.tools, this.data.machine, this.surface());
+    }
+
+    /** The part's heights for 3D operations: from the job's body, kept while it and the stock stay. */
+    private surfaceCache: { mesh: unknown; stock: string; field: HeightField } | undefined;
+    private surface(): HeightField | undefined {
+        if (!this.data.operations.some((o) => !o.hidden && (o.kind === "rough3d" || o.kind === "finish3d")))
+            return undefined;
+        const mesh = this.modelForView();
+        if (!mesh) return undefined;
+        const stock = JSON.stringify(this.data.stock);
+        if (this.surfaceCache?.mesh === mesh && this.surfaceCache.stock === stock)
+            return this.surfaceCache.field;
+        const field = heightField(mesh, this.data.stock);
+        this.surfaceCache = { mesh, stock, field };
+        return field;
     }
 
     private async preview() {
@@ -633,7 +651,21 @@ export class MillEditor {
     }
 
     private addOperation(kind: OperationKind) {
+        if ((kind === "rough3d" || kind === "finish3d") && !this.data.model) {
+            // a 3D operation follows a body: one is read first («Распознать деталь»)
+            PubSub.default.pub("showToast", "mill.op3d.noModel" as never);
+            return;
+        }
         const tool =
+            kind === "finish3d"
+                ? (this.data.tools.find((x) => x.kind === "ball") ??
+                  this.data.tools.find((x) => x.kind === "flat"))
+                : undefined;
+        if (tool) {
+            this.pushOperation(this.newOperation(kind, tool));
+            return;
+        }
+        const plain =
             this.data.tools.find((x) =>
                 kind === "drill"
                     ? x.kind === "drill"
@@ -643,12 +675,13 @@ export class MillEditor {
             ) ??
             this.data.tools.find((x) => !isKnife(x)) ??
             this.data.tools[0];
-        if (isKnife(tool) && !knifeCanDo(kind)) {
+        const tool3 = plain;
+        if (isKnife(tool3) && !knifeCanDo(kind)) {
             // only knives in the job: a pocket, drilling… cannot be done with one
             PubSub.default.pub("showToast", "mill.knife.refused" as never, t(`mill.op.${kind}`));
             return;
         }
-        this.pushOperation(this.newOperation(kind, tool));
+        this.pushOperation(this.newOperation(kind, tool3));
     }
 
     private newOperation(kind: OperationKind, tool: CamTool | undefined): CamOperation {
@@ -657,11 +690,20 @@ export class MillEditor {
             name: "",
             kind,
             toolId: tool?.id ?? "",
-            depth: kind === "facing" ? 0.5 : kind === "chamfer" ? 0 : kind === "vcarve" ? 2 : 3,
+            depth:
+                kind === "rough3d" || kind === "finish3d"
+                    ? this.data.stock.top - this.data.stock.bottom
+                    : kind === "facing"
+                      ? 0.5
+                      : kind === "chamfer"
+                        ? 0
+                        : kind === "vcarve"
+                          ? 2
+                          : 3,
             side: kind === "pocket" ? "inside" : "outside",
             climb: true,
             ramp: kind === "profile" || kind === "pocket",
-            allowance: 0,
+            allowance: kind === "rough3d" ? 0.3 : 0,
             tabs: { count: 0, width: 4, height: 1 },
             peck: kind === "drill" ? 2 : 0,
             rings: [],
@@ -670,6 +712,7 @@ export class MillEditor {
             pitch: kind === "thread" ? 1.25 : undefined,
             chamferWidth: kind === "chamfer" ? 0.5 : undefined,
         };
+        if (kind === "rough3d" || kind === "finish3d") return op;
         if (kind === "facing") {
             const s = this.data.stock;
             op.rings = [
@@ -756,7 +799,7 @@ export class MillEditor {
                         : `⚠ ${t("mill.knife.refused", t(`mill.op.${op.kind}`))}`,
                 }),
             );
-        if (op.kind !== "facing")
+        if (op.kind !== "facing" && op.kind !== "rough3d" && op.kind !== "finish3d")
             rows.push(
                 row(
                     "mill.shape",
@@ -776,6 +819,29 @@ export class MillEditor {
                 numberField(op.depth, (v) => edit(() => (op.depth = Math.max(0, v))), { min: 0 }),
             ),
         );
+        if (op.kind === "rough3d" || op.kind === "finish3d") {
+            rows.push(
+                el("div", { className: style.muted, textContent: t("mill.op3d.from") }),
+                row(
+                    "mill.allowance3d",
+                    numberField(op.allowance, (v) => edit(() => (op.allowance = Math.max(0, v))), { min: 0 }),
+                ),
+            );
+            if (op.kind === "rough3d")
+                rows.push(
+                    row(
+                        "mill.ramp",
+                        checkbox(op.ramp, (v) => edit(() => (op.ramp = v))),
+                    ),
+                );
+            else
+                rows.push(
+                    row(
+                        "mill.alongY",
+                        checkbox(op.alongY === true, (v) => edit(() => (op.alongY = v || undefined))),
+                    ),
+                );
+        }
         if (op.kind === "profile" || op.kind === "chamfer")
             rows.push(
                 row(

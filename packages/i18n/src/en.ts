@@ -1538,6 +1538,15 @@ export default {
         "mill.ramp": "Ramp entry",
         "mill.allowance": "Wall allowance, mm",
         "mill.finishPasses": "Finishing passes (0 — none)",
+        "mill.op.rough3d": "3D roughing",
+        "mill.op.rough3d.hint": "Clear the material round a 3D part level by level, leaving an allowance",
+        "mill.op.finish3d": "3D finishing",
+        "mill.op.finish3d.hint":
+            "Follow the part's surface in rows (best with a ball mill); the cutter never digs in",
+        "mill.op3d.noModel": "3D machining follows a body: pick it and press «Read the part» first",
+        "mill.op3d.from": "The surface comes from the body the job was read from («Read the part»)",
+        "mill.allowance3d": "Allowance on the part, mm",
+        "mill.alongY": "Rows along Y (else along X)",
         "mill.sendStation": "Send to the machine (Kern3D CNC on the network)",
         "mill.sendStation.address":
             "Set the station's address in «Machine»: the IP on its screen, e.g. 192.168.1.50",
