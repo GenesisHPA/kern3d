@@ -4,13 +4,21 @@
 import type { Axis } from "@chili3d/app/src/cam/machineControl";
 import type { BtApi } from "./btPanel";
 import { grblAlarmText, grblErrorText } from "./grblText";
-import { MapView, type Stock, savedStock, saveStock } from "./machineMap";
+import { MapView, type Stock, savedStock, saveStock, stockBox } from "./machineMap";
 import { padEnabled, setPadEnabled } from "./padMap";
 import { ProbePanel } from "./probePanel";
 import { rotary } from "./rotary";
 import { scrollArrows } from "./scrollArrows";
-import { type DisplayApi, type Layout, resolveLayout, SettingsSheet, savedLayout } from "./settings";
+import {
+    type DisplayApi,
+    type Layout,
+    resolveLayout,
+    SettingsSheet,
+    savedJobView,
+    savedLayout,
+} from "./settings";
 import type { StationMachine, StationSnapshot } from "./stationMachine";
+import { Stock3D } from "./stock3d";
 import { PathView } from "./view3d";
 import type { WifiApi } from "./wifiPanel";
 
@@ -91,8 +99,12 @@ export class StationUi {
         private readonly display: DisplayApi,
         private readonly bt: BtApi,
     ) {
-        const canvas = h("canvas");
+        const canvas = h("canvas", { class: "pathCanvas" });
         this.view = new PathView(canvas);
+        this.stock3d = new Stock3D();
+        this.stock3d.onPreview = (on) => {
+            this.el["previewBtn"].textContent = on ? "■ Стоп прогона" : "▶ Прогон";
+        };
         this.root.append(
             h("div", { class: "alarm" }),
             this.ref("toast", h("div", { class: "toast" })),
@@ -103,6 +115,7 @@ export class StationUi {
                 "div",
                 { class: "view card" },
                 canvas,
+                this.stock3d.el,
                 this.mapCanvas(),
                 this.viewSwitch(),
                 this.trialBar(),
@@ -332,12 +345,19 @@ export class StationUi {
                 if (!this.stock) return;
                 this.stock = { ...this.stock, zeroAt: at };
                 saveStock(this.stock);
+                this.shownJobId = undefined; // the 3D stock is built again at its new size
             },
         );
         return this.probe;
     }
 
     private showMap = false;
+    private stock3d!: Stock3D;
+
+    /** 3D or the flat lines, as chosen in ⚙ Экран (3D only where WebGL works). */
+    private applyJobView() {
+        this.root.classList.toggle("view3dOn", savedJobView() === "3d" && this.stock3d.ok);
+    }
     private mapView!: MapView;
     private stock: Stock | undefined = savedStock();
     /** A trial work zero (machine X, Y) the stock was dragged to on the map; nothing sent yet. */
@@ -400,7 +420,16 @@ export class StationUi {
             this.root.classList.toggle("mapMode", this.showMap);
             toggle.textContent = this.showMap ? "◆ 3D" : "🗺 Карта стола";
         };
-        return h("div", { class: "viewSwitch" }, toggle, stock);
+        const preview = this.ref("previewBtn", h("button", { class: "viewBtn previewBtn" }, "▶ Прогон"));
+        preview.onclick = () => {
+            const st = this.machine.snapshot().jobState;
+            if (st === "running" || st === "paused") {
+                this.toast("Прогон — до запуска: сейчас показан настоящий рез");
+                return;
+            }
+            this.stock3d.togglePreview();
+        };
+        return h("div", { class: "viewSwitch" }, toggle, stock, preview);
     }
 
     /** The stock's size, by ± buttons (no keyboard on the station), and where its work zero is. */
@@ -453,6 +482,7 @@ export class StationUi {
         under.onclick = () => {
             this.stock = { ...st };
             saveStock(this.stock);
+            this.shownJobId = undefined; // the 3D stock is built again at its new size
             // the same as «X = 0» and «Y = 0»: the stock's zero point is where the tool is now
             if (!this.machine.zero(["X", "Y"])) {
                 this.toast("⚠ Сейчас нельзя: станок занят или не подключён");
@@ -467,6 +497,7 @@ export class StationUi {
         save.onclick = () => {
             this.stock = { ...st };
             saveStock(this.stock);
+            this.shownJobId = undefined; // the 3D stock is built again at its new size
             this.el["stockBox"].classList.remove("show");
             this.toast(`Заготовка ${st.width}×${st.depth}×${st.height} мм`);
         };
@@ -474,6 +505,7 @@ export class StationUi {
         clear.onclick = () => {
             this.stock = undefined;
             saveStock(undefined);
+            this.shownJobId = undefined;
             this.el["stockBox"].classList.remove("show");
         };
         return this.ref(
@@ -872,6 +904,7 @@ export class StationUi {
         if (job?.id !== this.shownJobId) {
             this.shownJobId = job?.id;
             this.view.setPath(job?.path);
+            this.stock3d.setPath(job?.path, job?.lines, this.stock ? stockBox(this.stock) : undefined);
             this.el["gline"].innerHTML = "";
         }
         this.el["jobName"].textContent = job
@@ -892,6 +925,7 @@ export class StationUi {
                   : "")
             : "";
         this.view.setProgress(s.doneLine, s.status.wpos);
+        this.stock3d.follow(s.doneLine >= 0 ? this.view.position : undefined, s.status.wpos);
         if (job && s.doneLine >= 0) {
             const rows = job.lines
                 .slice(Math.max(0, s.doneLine - 8), s.doneLine + 1)
@@ -1050,6 +1084,10 @@ export class StationUi {
                 setter: this.machine.probe.setter.enabled ? this.machine.probe.setter : undefined,
                 changeAt: s.machine.homing ? undefined : this.machine.probe.change,
             });
-        } else this.view.draw();
+        } else {
+            this.applyJobView();
+            if (this.root.classList.contains("view3dOn")) this.stock3d.draw();
+            else this.view.draw();
+        }
     }
 }

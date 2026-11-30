@@ -66,6 +66,11 @@ export class PathView {
         this.fit();
     }
 
+    /** Where the tool is on the path (segment, fraction), or undefined before a run. */
+    get position(): { index: number; along: number } | undefined {
+        return this.cursor < 0 ? undefined : { index: this.cursor, along: this.along };
+    }
+
     setProgress(doneLine: number, tool: Point3 | undefined) {
         if (tool) this.tool = tool;
         const segs = this.path?.segments;

@@ -23,6 +23,16 @@ export function savedLayout(): Layout {
     return value === "portrait" || value === "landscape" ? value : "auto";
 }
 
+export type JobView = "3d" | "lines";
+const JOB_VIEW_KEY = "kern3d.station.jobView";
+
+/** How the job is shown: real 3D with the stock cut (default), or the light flat lines. */
+export function savedJobView(): JobView {
+    const asked = new URLSearchParams(location.search).get("view");
+    const value = asked ?? localStorage.getItem(JOB_VIEW_KEY) ?? "3d";
+    return value === "lines" ? "lines" : "3d";
+}
+
 /** Portrait or landscape for a choice: «auto» by the window's shape. */
 export function resolveLayout(
     layout: Layout,
@@ -424,7 +434,25 @@ export class SettingsSheet {
             (value) => void this.display.rotate(value).then(setRotate),
         );
         void this.display.rotation().then(setRotate, () => {});
+        const [viewRow, setView] = choices<JobView>(
+            [
+                ["3d", "3D: заготовка и снятие материала"],
+                ["lines", "Линии (лёгкий)"],
+            ],
+            (value) => {
+                localStorage.setItem(JOB_VIEW_KEY, value);
+                dispatchEvent(new CustomEvent("station-jobview"));
+            },
+        );
+        setView(savedJobView());
         el.append(
+            h("div", "label", "Вид задания"),
+            viewRow,
+            h(
+                "p",
+                "hint",
+                "3D: объёмная заготовка, фреза снимает материал там, где режет станок; повернуть — пальцем, приблизить — двумя. «Линии» — прежний плоский вид, для слабых ПК.",
+            ),
             h("div", "label", "Раскладка пульта"),
             layoutRow,
             h(

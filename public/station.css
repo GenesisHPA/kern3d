@@ -1902,3 +1902,28 @@ body {
     border-color: transparent;
     color: #fff;
 }
+
+/* --- the job in 3D (⚙ Экран → Вид задания) --- */
+.view canvas.view3d {
+    display: none;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+}
+.screen.view3dOn .view canvas.view3d {
+    display: block;
+}
+.screen.view3dOn .view canvas.pathCanvas {
+    visibility: hidden;
+}
+.screen.mapMode .view canvas.view3d {
+    display: none;
+}
+.viewSwitch .previewBtn {
+    display: none;
+}
+.screen.view3dOn:not(.mapMode) .viewSwitch .previewBtn {
+    display: block;
+}

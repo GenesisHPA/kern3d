@@ -147,6 +147,21 @@ export class MillSimulation {
         );
     }
 
+    /**
+     * On to a point of the path: move `index`, `fraction` (0…1) along it — the station follows
+     * the real tool this way. Never back: a target behind the tool is ignored.
+     */
+    advanceTo(index: number, fraction: number) {
+        const target = Math.max(0, Math.min(this.moves.length, Math.floor(index)));
+        if (target < this.moveIndex) return;
+        while (this.moveIndex < target) this.advance(this.remainingInMove());
+        if (this.done) return;
+        const { move } = this.moves[this.moveIndex];
+        const length = Math.hypot(move.x - this.pos.x, move.y - this.pos.y, move.z - this.pos.z);
+        const want = Math.max(0, Math.min(1, fraction)) * length;
+        this.advance(Math.max(0, want - this.along));
+    }
+
     /** Everything at once (the end result). */
     finish() {
         while (!this.done) this.advance(1e9);
