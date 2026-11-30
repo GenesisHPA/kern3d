@@ -219,7 +219,11 @@ export class MillEditor {
     /** The part's heights for 3D operations: from the job's body, kept while it and the stock stay. */
     private surfaceCache: { mesh: unknown; stock: string; field: HeightField } | undefined;
     private surface(): HeightField | undefined {
-        if (!this.data.operations.some((o) => !o.hidden && (o.kind === "rough3d" || o.kind === "finish3d")))
+        if (
+            !this.data.operations.some(
+                (o) => !o.hidden && (o.kind === "rough3d" || o.kind === "finish3d" || o.onSurface === true),
+            )
+        )
             return undefined;
         const mesh = this.modelForView();
         if (!mesh) return undefined;

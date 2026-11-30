@@ -95,6 +95,11 @@ export interface CamOperation {
      * operation of its own, done earlier with the allowances left.
      */
     finishOnly?: boolean;
+    /**
+     * Engraving a broken edge of a model (from «Распознать деталь»): the angled cutter follows the
+     * part's height field — down to `depth`, never into the part; `startDepth` is the edge's level.
+     */
+    onSurface?: boolean;
     /** 3D finishing: the rows run along Y (else along X). */
     alongY?: boolean;
 }
@@ -373,6 +378,51 @@ export function operationMoves(
     if (op.kind === "helix" || op.kind === "thread") return helixMoves(op, tool, h, c.stepDown);
     if (op.kind === "chamfer") return chamferMoves(op, tool, h);
     if (op.kind === "vcarve") return vcarveMoves(op, tool, h);
+    if (op.kind === "engrave" && op.onSurface) {
+        // without the part's surface it cannot know where the part is: nothing rather than a guess
+        if (!surface) return [];
+        // a broken edge along the part: the angled cutter down to the depth asked, but never
+        // below where its shape meets the part (a wall beside, a level above) — the tip follows
+        // the part's height field; where it cannot reach the edge's level it lifts over
+        const tips = tipHeights(surface, tool, 0);
+        const target = -op.depth;
+        const level = -(op.startDepth ?? 0);
+        const at = (x: number, y: number) => {
+            const c = Math.max(0, Math.min(surface.cols - 1, Math.round((x - surface.minX) / surface.cell)));
+            const r = Math.max(0, Math.min(surface.rows - 1, Math.round((y - surface.minY) / surface.cell)));
+            return Math.max(target, tips[r * surface.cols + c]);
+        };
+        for (const line of op.rings) {
+            const pts: { x: number; y: number; z: number }[] = [];
+            for (let i = 1; i < line.length; i++) {
+                const a = line[i - 1];
+                const b = line[i];
+                const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / surface.cell));
+                for (let k = i === 1 ? 0 : 1; k <= n; k++) {
+                    const x = a.x + ((b.x - a.x) * k) / n;
+                    const y = a.y + ((b.y - a.y) * k) / n;
+                    pts.push({ x, y, z: at(x, y) });
+                }
+            }
+            // runs where the cutter gets below the edge's level (it breaks the edge there)
+            let run: typeof pts = [];
+            const flush = () => {
+                if (run.length >= 2) {
+                    path.approach(run[0]);
+                    path.push("plunge", run[0].x, run[0].y, run[0].z);
+                    for (const q of run.slice(1)) path.push("feed", q.x, q.y, q.z);
+                    path.retract();
+                }
+                run = [];
+            };
+            for (const q of pts) {
+                if (q.z < level - 0.01) run.push(q);
+                else flush();
+            }
+            flush();
+        }
+        return path.moves;
+    }
     if (op.kind === "engrave") {
         for (const r of op.rings) {
             if (r.length >= 3 && Math.hypot(r[0].x - r.at(-1)!.x, r[0].y - r.at(-1)!.y) < 1e-6)

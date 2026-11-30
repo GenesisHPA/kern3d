@@ -546,6 +546,8 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
             toolId: tool.id,
             depth,
             stepDown: depth,
+            startDepth: r.max[2] - e.z,
+            onSurface: true,
             ramp: false,
             allowance: 0,
             rings: move(e.lines),
