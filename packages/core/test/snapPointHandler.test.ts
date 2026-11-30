@@ -207,6 +207,32 @@ describe("PointSnapEventHandler", () => {
             PubSub.default.remove("showInput", capture);
         }
     });
+
+    test("a typed unit is converted before the handler reads the number", () => {
+        let submit: ((text: string) => unknown) | undefined;
+        const capture = (_text: string, handler: (text: string) => unknown): void => {
+            submit = handler;
+        };
+        PubSub.default.sub("showInput", capture);
+        try {
+            const view = createHandlerMockView();
+            const handler = new PointSnapEventHandler(document, controller, {
+                dimension: 0b111,
+                refPoint: () => XYZ.zero,
+            });
+            (handler as unknown as { _snaped: { point: XYZ } })._snaped = {
+                point: new XYZ({ x: 10, y: 0, z: 0 }),
+            };
+            handler.keyDown(view, { key: "1", preventDefault() {} } as unknown as KeyboardEvent);
+
+            submit!("1in");
+
+            expect(handler.snaped!.point!.x).toBeCloseTo(25.4, 9);
+            expect(handler.snaped!.input).toStrictEqual({ values: [25.4], absolute: false });
+        } finally {
+            PubSub.default.remove("showInput", capture);
+        }
+    });
 });
 
 // ============================================================================

@@ -3,4 +3,5 @@
 
 export * from "./expression";
 export * from "./unitSpec";
+export * from "./unitSuffix";
 export * from "./variableTable";

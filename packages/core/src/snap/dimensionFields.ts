@@ -4,6 +4,7 @@
 import type { I18nKeys } from "../i18n";
 import type { XYZ } from "../math";
 import { type DimensionMeasurement, measurementText } from "../model/dimensionText";
+import { parseNumberWithUnit } from "../parameters/unitSuffix";
 
 /** One size a step is about to state — a rectangle's width, a line's angle, a polygon's side count. */
 export interface DimensionField {
@@ -60,10 +61,10 @@ export interface DimensionFieldState {
 /** The keys that start typing a value: the ones the single box opens on, too. */
 export const DIMENSION_FIELD_START_KEYS = ["#", "-", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
-/** A field's typed text read as a number, or NaN for text that is none. */
+/** A field's typed text read as a number (a unit suffix converted: `1in` → 25.4), or NaN for text that is none. */
 export function parseFieldText(text: string): number {
     const trimmed = text.trim().replace(/^#/, "");
-    return trimmed === "" ? Number.NaN : Number(trimmed);
+    return trimmed === "" ? Number.NaN : parseNumberWithUnit(trimmed);
 }
 
 /** The live value as the field shows it: the measurement's own places, without the affixes. */

@@ -6,6 +6,7 @@ import type { IDocument } from "../../document";
 import { type AsyncController, type MessageType, Precision, PubSub, Result } from "../../foundation";
 import { I18n, type I18nKeys } from "../../i18n";
 import type { XYZ } from "../../math";
+import { normalizeUnitInput } from "../../parameters/unitSuffix";
 import { NOT_REFERENCE_GEOMETRY_FILTER } from "../../selectionFilter";
 import { MeshDataUtils, type ShapeType, ShapeTypes } from "../../shape";
 import { ObjectSnapTypes, ObjectSnapTypeUtils } from "../../snapType";
@@ -470,7 +471,9 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
         event.preventDefault();
 
         this._state = "inputing";
-        PubSub.default.pub("showInput", event.key, (text: string) => {
+        PubSub.default.pub("showInput", event.key, (typed: string) => {
+            // `2in, 1in` reaches the handlers as `50.8,25.4`: they all read plain millimetres
+            const text = normalizeUnitInput(typed);
             const error = this.inputError(text);
             if (error) return Result.err(error);
 
