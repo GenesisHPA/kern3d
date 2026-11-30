@@ -17,6 +17,7 @@ import {
     type VisualNode,
 } from "@chili3d/core";
 import { makeEditable } from "@chili3d/parametric";
+import { fileStem, nameStepProducts, renameTranslatorNodes } from "./stepNames";
 import { importStlNode } from "./stlImport";
 import { buildThreeMf, type ThreeMfObject } from "./threeMf";
 
@@ -111,7 +112,10 @@ export class DefaultDataExchange implements IDataExchange {
 
     private async importStep(document: IDocument, file: File) {
         const content = new Uint8Array(await file.arrayBuffer());
-        return shapeConverter.convertFromSTEP(document, content);
+        const result = shapeConverter.convertFromSTEP(document, content);
+        // a body named by the writer, not by anyone: call it after the file instead
+        if (result.isOk) renameTranslatorNodes(result.value, fileStem(file.name));
+        return result;
     }
 
     async export(type: string, nodes: VisualNode[]): Promise<BlobPart[] | undefined> {
@@ -134,7 +138,7 @@ export class DefaultDataExchange implements IDataExchange {
             // visual exporter), so the same path works in the browser and the MCP server.
             if (type === ".stl") shapeResult = this.exportStl(document, shapes, false);
             if (type === ".stl binary") shapeResult = this.exportStl(document, shapes, true);
-            if (type === ".step") shapeResult = this.exportStep(document, shapes);
+            if (type === ".step") shapeResult = this.exportStep(document, shapes, this.exportNames(nodes));
             if (type === ".iges") shapeResult = this.exportIges(document, shapes);
             if (type === ".brep") shapeResult = this.exportBrep(document, shapes);
         }
@@ -145,10 +149,19 @@ export class DefaultDataExchange implements IDataExchange {
         return undefined;
     }
 
+    private exportableNodes(nodes: VisualNode[]): ShapeNode[] {
+        return nodes.filter((x): x is ShapeNode => x instanceof ShapeNode && !x.isReferenceGeometry);
+    }
+
+    /** The names of the nodes `getExportShapes` exports, in the same order. */
+    private exportNames(nodes: VisualNode[]): string[] {
+        return this.exportableNodes(nodes).map((x) => x.name);
+    }
+
     private getExportShapes(nodes: VisualNode[]): IShape[] {
-        const shapes = nodes
-            .filter((x): x is ShapeNode => x instanceof ShapeNode && !x.isReferenceGeometry)
-            .map((x) => x.shape.value.transformedMul(x.worldTransform()));
+        const shapes = this.exportableNodes(nodes).map((x) =>
+            x.shape.value.transformedMul(x.worldTransform()),
+        );
 
         !shapes.length && PubSub.default.pub("showToast", "error.export.noNodeCanBeExported");
         return shapes;
@@ -177,8 +190,10 @@ export class DefaultDataExchange implements IDataExchange {
         return shapeConverter.convertToSTL(shapes, { binary }) as Result<BlobPart>;
     }
 
-    private exportStep(doc: IDocument, shapes: IShape[]) {
-        return shapeConverter.convertToSTEP(...shapes);
+    /** STEP with each body's name in its PRODUCT, so a re-import shows the same names. */
+    private exportStep(doc: IDocument, shapes: IShape[], names: readonly string[]) {
+        const step = shapeConverter.convertToSTEP(...shapes);
+        return step.isOk ? Result.ok(nameStepProducts(step.value, names)) : step;
     }
 
     private exportIges(doc: IDocument, shapes: IShape[]) {
