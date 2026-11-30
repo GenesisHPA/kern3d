@@ -24,6 +24,7 @@ import {
 import { CamView } from "./camView";
 import { knifeCanDo } from "./dragKnife";
 import { jobFromSolid, readSolid } from "./fromSolid";
+import { cuttingData, MATERIALS } from "./materials";
 import type { Pt } from "./offset";
 import { ringArea } from "./offset";
 import { type HeightField, heightField } from "./surface3d";
@@ -1027,7 +1028,40 @@ export class MillEditor {
     }
 
     private toolsPanel(): HTMLElement[] {
+        // the material: its cutting data put into every tool (rpm, feeds, depth, step-over)
+        let material = this.data.material ?? "aluminium";
         const out: HTMLElement[] = [
+            heading("mill.material"),
+            el(
+                "div",
+                { className: style.pair },
+                select(
+                    MATERIALS.map((m) => ({ value: m.id, label: t(`mill.material.${m.id}`) })),
+                    material,
+                    (v) => (material = v),
+                ),
+                button("mill.material.apply", () => {
+                    const preset = MATERIALS.find((m) => m.id === material);
+                    if (!preset) return;
+                    const limits = {
+                        minRpm: 1000,
+                        maxRpm: this.data.vfd.enabled ? this.data.vfd.maxRpm : 24000,
+                        maxFeed: Math.max(500, this.data.machine.rapidFeed),
+                    };
+                    for (const tool of this.data.tools) {
+                        const d = cuttingData(tool, preset, limits);
+                        if (d) Object.assign(tool, d);
+                    }
+                    this.data.material = material;
+                    this.commit();
+                    PubSub.default.pub(
+                        "showToast",
+                        "mill.material.applied" as never,
+                        t(`mill.material.${material}`),
+                    );
+                }),
+            ),
+            el("div", { className: style.muted, textContent: t("mill.material.hint") }),
             heading("mill.panel.tools"),
             el(
                 "div",

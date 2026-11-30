@@ -28,6 +28,8 @@ export interface MillJob {
     vfd: VfdSettings & { enabled: boolean };
     /** Shapes brought in (SVG, the model): named outlines operations take their geometry from. */
     shapes: { id: string; name: string; rings: Pt[][]; points: Pt[] }[];
+    /** The material the tools' cutting data were set for (materials.ts). */
+    material?: string;
     /** The body the job was read from (shown on the stock): its id and where it was moved to. */
     model?: { bodyId: string; shift: [number, number, number]; flip?: boolean };
 }
@@ -146,6 +148,7 @@ export function parseMillJob(json: string | undefined): MillJob {
                       points: pts(s?.points),
                   }))
                 : [],
+            material: typeof raw?.material === "string" ? raw.material : undefined,
             model:
                 typeof raw?.model?.bodyId === "string" &&
                 Array.isArray(raw.model.shift) &&
