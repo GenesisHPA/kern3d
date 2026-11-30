@@ -2865,7 +2865,7 @@ export default {
         "error.sketch.cornerJoinsAnotherEntityTrimThat":
             "The corner joins another entity — trim that junction first",
         "error.sketch.cornerCarriesConstraintThatTrimWould{0}":
-            "The corner carries a {0} constraint that the trim would break",
+            "The corner's {0} constraint cannot be moved onto the sharp corner — delete it before the fillet or chamfer",
         "error.sketch.sketchCouldNotSolveAfterChange{0}": "The sketch could not solve after the change ({0})",
         "error.sketch.cornerHasZeroLengthSide": "The corner has a zero-length side",
         "error.sketch.filletRadiusMustPositive": "The fillet radius must be positive",

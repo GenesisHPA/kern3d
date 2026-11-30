@@ -188,6 +188,15 @@ const SLIDE_SAFE_REFS: ReadonlyMap<ConstraintKind, ReadonlySet<number>> = new Ma
     [ConstraintKind.PointOnArc, new Set([2])],
 ]);
 
+/**
+ * Whether slot `index` of a `kind` constraint outlives its point sliding along its own curve
+ * (`SLIDE_SAFE_REFS`) — what a corner trim, which slides each corner end along its line, reads
+ * to tell the constraints it leaves alone from the ones it re-anchors (`cornerOps`).
+ */
+export function isSlideSafeSlot(kind: ConstraintKind, index: number): boolean {
+    return SLIDE_SAFE_REFS.get(kind)?.has(index) ?? false;
+}
+
 /** Whether `ref` sits in a slot whose constraint outlives the point sliding along its curve. */
 function survivesSlide(constraint: SketchConstraintData, ref: SketchPointRef): boolean {
     const safe = SLIDE_SAFE_REFS.get(constraint.kind);

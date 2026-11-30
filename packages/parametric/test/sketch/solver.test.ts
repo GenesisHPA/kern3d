@@ -1486,7 +1486,7 @@ describe("fullyConstrainedEntities", () => {
                 kind: ConstraintKind.P2PCoincident,
                 refs: [pt(bottom, 1), originRef()],
             });
-            const found = findCorners(solver, loop, 0.1, "fillet");
+            const found = findCorners(solver, loop, 0.1);
             if (!found.isOk) throw new Error(found.error);
             const corners = found.value.filter((corner) => corner.line1 !== left && corner.line2 !== left);
             expect(corners).toHaveLength(2);

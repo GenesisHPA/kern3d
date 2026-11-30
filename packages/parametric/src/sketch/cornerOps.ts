@@ -2,6 +2,7 @@
 // See LICENSE file in the project root for full license information.
 
 import { I18n, Precision, Result, XY } from "@chili3d/core";
+import { isSlideSafeSlot } from "./entityEditOps";
 import { type SketchOperationResult, SketchSolveError } from "./sketchError";
 import {
     arcAngles,
@@ -60,25 +61,14 @@ export interface CornerLabel {
 }
 
 /**
- * Constraints a corner trim cannot break: they read only the line's infinite
- * extent, and cutting the line short along its own direction leaves that extent
- * (and so the residual) untouched. Every other kind either measures a length the
- * trim changes or pins the corner point itself, which stops existing here.
- *
- * The line tangencies belong here too, which is what makes a second pass over the
- * same profile work: a filleted corner leaves a `TangentLineArc` on each of its two
- * lines, and that row's line endpoints include the *far* corner of each — the very
- * point the next fillet trims. Tangency measures the distance from the arc's centre
- * to the infinite line, so sliding that endpoint along the line leaves it satisfied.
+ * Slots that read a corner end as one end of a *segment* — a stretch of the line between its
+ * two points, not its infinite extent — and so neither survive the trim nor can be handed to
+ * the virtual corner: the solver takes a segment only as two points of one line (or of one
+ * entity), and the virtual corner is a point of its own. A corner carrying one is refused.
  */
-const DIRECTION_KINDS: ReadonlySet<ConstraintKind> = new Set([
-    ConstraintKind.Horizontal,
-    ConstraintKind.Vertical,
-    ConstraintKind.Parallel,
-    ConstraintKind.Perpendicular,
-    ConstraintKind.Angle,
-    ConstraintKind.TangentLineCircle,
-    ConstraintKind.TangentLineArc,
+const SEGMENT_SLOTS: ReadonlyMap<ConstraintKind, ReadonlySet<number>> = new Map([
+    [ConstraintKind.Midpoint, new Set([1, 2])],
+    [ConstraintKind.EqualLength, new Set([0, 1, 2, 3])],
 ]);
 
 function toXY(point: [number, number]): XY {
@@ -99,7 +89,6 @@ export function findCorners(
     solver: SketchSolver,
     lineIds: readonly number[],
     tolerance: number,
-    method?: CornerOptions["method"],
 ): Result<SketchCorner[]> {
     const constraints = solver.toData().constraints;
     const lines = [...new Set(lineIds)].filter(
@@ -112,7 +101,7 @@ export function findCorners(
             if (!found.isOk) return Result.err(found.error);
             const corner = found.value;
             if (corner === undefined) continue;
-            const confirmed = confirmCorner(solver, constraints, corner, method);
+            const confirmed = confirmCorner(solver, constraints, corner);
             if (!confirmed.isOk) return Result.err(confirmed.error);
             corners.push(corner);
         }
@@ -121,25 +110,11 @@ export function findCorners(
 }
 
 /**
- * Whether the constraint is a length dimension on one of the corner's own edges —
- * the kind a chamfer re-dimensions as it cuts. Only that one is absorbable: a
- * dimension to anything outside the edge would still be left fighting the trim. An
- * expression is not absorbable either: the chamfer writes the length it leaves as a
- * literal over it, which would quietly throw the user's formula away.
- */
-function isEdgeLengthDimension(constraint: SketchConstraintData, corner: SketchCorner): boolean {
-    if (constraint.kind !== ConstraintKind.P2PDistance || constraint.refs.length !== 2) return false;
-    if (typeof constraint.datum !== "number") return false;
-    const [a, b] = constraint.refs;
-    return a.entityId === b.entityId && (a.entityId === corner.line1 || a.entityId === corner.line2);
-}
-
-/**
  * Whether the constraint is the gap between two parallel lines, read as a point-to-line
  * distance — the shape `dimensionInference` makes of a parallel pair (`buildLineGap`), because
  * garlic has no line-to-line distance of its own.
  *
- * A trim leaves it alone for the same reason `DIRECTION_KINDS` are left alone: it reads only
+ * A trim leaves it alone for the same reason a direction is (`isSlideSafeSlot`): it reads only
  * the two lines' infinite extents. The trim slides each endpoint along the line it belongs to,
  * and across two lines that stay parallel the gap is the same from anywhere along either one.
  *
@@ -224,23 +199,60 @@ function cornerFrom(
 }
 
 /**
- * Whether the corner can be replaced: nothing else may hang off it, and no
- * constraint other than a direction-only one (or the joint being consumed) may
- * reference either endpoint. A chamfer also absorbs the length dimension on an edge
- * it trims (it re-dimensions that edge), so such a dimension is not a blocker for
- * it — which is what lets a profile be chamfered corner by corner over several
- * commands, exactly as one batch already did.
+ * What a corner trim does to one constraint on the corner. `keep`: the trim cannot break it —
+ * the joint it consumes, a gap between parallel lines (`isLineGapDistance`), or the corner end
+ * only in a slot that reads its line's infinite extent (a direction, a tangency, the line of a
+ * point-on-line; `isSlideSafeSlot`), which sliding the end along its own line leaves alone.
+ * That is also what makes a second pass over the same profile work: a filleted corner leaves a
+ * `TangentLineArc` on each of its lines, naming the *far* corner the next fillet trims.
  *
- * A gap between two parallel lines is no blocker for either op, since neither can
- * change it (see `isLineGapDistance`). That is what a rectangle's width and height
- * are dimensioned as, by hand and by the draw command alike, so it is what lets a
- * dimensioned rectangle be rounded at all.
+ * `move`: the constraint is about the corner point itself — a length to it, a coincidence with
+ * the origin or another point, a fix, a distance from somewhere — and moves to the virtual
+ * sharp corner (`anchorVirtualCorner`); `slots` are the ref indexes to re-point.
+ *
+ * `blocked`: it cannot be moved — it reads the corner end as one end of a segment
+ * (`SEGMENT_SLOTS`), or it reads both corner ends as points, which would collapse into the one
+ * virtual corner and leave it measuring a point against itself.
+ */
+type CornerConstraintFate = { kind: "keep" } | { kind: "move"; slots: number[] } | { kind: "blocked" };
+
+function cornerConstraintFate(
+    solver: SketchSolver,
+    constraint: SketchConstraintData,
+    corner: SketchCorner,
+): CornerConstraintFate {
+    const ends = [pointRefKey(corner.ref1), pointRefKey(corner.ref2)];
+    if (corner.jointIds.includes(constraint.id) || joinsCornerEnds(constraint, ends)) return { kind: "keep" };
+    if (isLineGapDistance(solver, constraint)) return { kind: "keep" };
+    const slots: number[] = [];
+    const movedEnds = new Set<string>();
+    for (const [index, ref] of constraint.refs.entries()) {
+        const key = pointRefKey(ref);
+        if (!ends.includes(key) || isSlideSafeSlot(constraint.kind, index)) continue;
+        if (SEGMENT_SLOTS.get(constraint.kind)?.has(index)) return { kind: "blocked" };
+        slots.push(index);
+        movedEnds.add(key);
+    }
+    if (slots.length === 0) return { kind: "keep" };
+    return movedEnds.size > 1 ? { kind: "blocked" } : { kind: "move", slots };
+}
+
+/** Whether the constraint holds the two corner endpoints together (the joint, or a copy of it). */
+function joinsCornerEnds(constraint: SketchConstraintData, ends: readonly string[]): boolean {
+    if (constraint.kind !== ConstraintKind.P2PCoincident || constraint.refs.length !== 2) return false;
+    return constraint.refs.map(pointRefKey).sort().join("|") === [...ends].sort().join("|");
+}
+
+/**
+ * Whether the corner can be replaced: no profile curve other than the two lines may hang
+ * off it (a standalone point or the datum origin may — its coincidence moves to the virtual
+ * corner like any other constraint on the corner point), and no constraint on the corner may
+ * be one the virtual corner cannot stand in for (`cornerConstraintFate`).
  */
 function confirmCorner(
     solver: SketchSolver,
     constraints: readonly SketchConstraintData[],
     corner: SketchCorner,
-    method?: CornerOptions["method"],
 ): Result<void> {
     const own = new Set([corner.line1, corner.line2]);
     // both endpoints, not just ref1: when a joint constraint holds the corner together
@@ -248,16 +260,11 @@ function confirmCorner(
     // in separate groups, and an entity hanging off ref2 alone would be dragged along
     for (const ref of [corner.ref1, corner.ref2].flatMap((r) => solver.coincidentGroup(r))) {
         if (own.has(ref.entityId) || isDatumEntityId(ref.entityId)) continue;
+        if (solver.entity(ref.entityId)?.type === "point") continue;
         return Result.err(I18n.translate("error.sketch.cornerJoinsAnotherEntityTrimThat"));
     }
-    const keys = new Set([pointRefKey(corner.ref1), pointRefKey(corner.ref2)]);
     for (const constraint of constraints) {
-        if (!constraint.refs.some((r) => keys.has(pointRefKey(r)))) continue;
-        if (constraint.kind === ConstraintKind.P2PCoincident || DIRECTION_KINDS.has(constraint.kind)) {
-            continue;
-        }
-        if (isLineGapDistance(solver, constraint)) continue;
-        if (method === "chamfer" && isEdgeLengthDimension(constraint, corner)) continue;
+        if (cornerConstraintFate(solver, constraint, corner).kind !== "blocked") continue;
         return Result.err(
             I18n.translate(
                 "error.sketch.cornerCarriesConstraintThatTrimWould{0}",
@@ -266,6 +273,63 @@ function confirmCorner(
         );
     }
     return Result.ok(undefined);
+}
+
+/**
+ * Keeps the design intent of a corner the op is about to cut away: every constraint that
+ * pinned or measured the corner point — the side lengths, a coincidence with the origin or
+ * another point, a fix, a horizontal/vertical distance — is moved onto a construction point
+ * at the virtual sharp corner, held on both side lines. Left on the trimmed endpoints, those
+ * constraints made the solve drag the endpoint — and the whole side with it — back by the
+ * setback: a fillet at a corner on the origin shifted the profile by its radius.
+ *
+ * The constraints keep their ids (`replaceConstraint`), so their dimension labels stay where
+ * the user put them and still read the same value. A corner nothing pins gets no point at all,
+ * so a plain profile comes out exactly as before. Returns the point's ref, or `undefined` when
+ * none was needed. Must run before the trim moves the endpoints: `p` is the corner as it was.
+ *
+ * `ownPins` are the side lengths an earlier chamfer of the same batch pinned: they name this
+ * corner too, but they are the batch's own bookkeeping rather than anything the user asked
+ * for, so on their own they call for no virtual corner (the chamfer re-dimensions them,
+ * `pinLength`). When something else does, they move with the rest: measured to the sharp
+ * corner they still read exactly the length they were given.
+ */
+function anchorVirtualCorner(
+    solver: SketchSolver,
+    corner: SketchCorner,
+    p: XY,
+    ownPins: ReadonlySet<number> = new Set(),
+): SketchPointRef | undefined {
+    const moves: { constraint: SketchConstraintData; slots: number[] }[] = [];
+    for (const constraint of solver.toData().constraints) {
+        const fate = cornerConstraintFate(solver, constraint, corner);
+        if (fate.kind === "move") moves.push({ constraint, slots: fate.slots });
+    }
+    if (moves.every(({ constraint }) => ownPins.has(constraint.id))) return undefined;
+
+    const pointId = solver.addPoint(p.x, p.y);
+    solver.setConstruction(pointId, true);
+    const virtual: SketchPointRef = { entityId: pointId, pointIndex: 0 };
+    const seen = new Set<string>();
+    for (const { constraint, slots } of moves) {
+        const refs = constraint.refs.map((r, index) => (slots.includes(index) ? virtual : r));
+        // the two ends collapse into one point: a coincidence of each with the origin
+        // comes out as the same constraint twice, which the solve would read as redundant
+        const signature = `${constraint.kind}:${refs.map(pointRefKey).sort().join("|")}`;
+        if (seen.has(signature)) {
+            solver.removeConstraint(constraint.id);
+            continue;
+        }
+        seen.add(signature);
+        const { id, ...rest } = constraint;
+        solver.replaceConstraint(id, { ...rest, refs });
+    }
+    // the virtual corner stays where the two sides (as infinite lines) cross, so it follows
+    // the profile and the profile follows whatever pins it
+    for (const line of [corner.line1, corner.line2]) {
+        solver.addConstraint({ kind: ConstraintKind.PointOnLine, refs: [virtual, ...lineRefs(line)] });
+    }
+    return virtual;
 }
 
 /**
@@ -286,11 +350,14 @@ export function applyCornerOps(
 ): SketchOperationResult<CornerLabel[]> {
     const snapshot = solver.toData();
     const labels: CornerLabel[] = [];
+    // the side lengths this batch's chamfers pin, so a second corner on the same line
+    // re-dimensions the pin rather than reading it as the user's (see `anchorVirtualCorner`)
+    const ownPins = new Set<number>();
     for (const corner of corners) {
         const applied =
             options.method === "fillet"
                 ? applyFillet(solver, corner, options.radius)
-                : applyChamfer(solver, corner, options.distance);
+                : applyChamfer(solver, corner, options.distance, ownPins);
         if (!applied.isOk) {
             solver.reset(snapshot);
             return Result.err(applied.error);
@@ -413,6 +480,7 @@ function applyFillet(
     if (!geometry.isOk) return Result.err(geometry.error);
     const { center, t1, t2, outward, startOnLine1 } = geometry.value;
 
+    anchorVirtualCorner(solver, corner, toXY(solver.pointOf(corner.ref1)));
     for (const id of corner.jointIds) solver.removeConstraint(id);
     solver.setPointPosition(corner.ref1, t1.x, t1.y);
     solver.setPointPosition(corner.ref2, t2.x, t2.y);
@@ -445,6 +513,7 @@ function applyChamfer(
     solver: SketchSolver,
     corner: SketchCorner,
     distance: number,
+    ownPins: Set<number>,
 ): Result<CornerLabel | undefined> {
     if (distance <= Precision.Distance)
         return Result.err(I18n.translate("error.sketch.chamferDistanceMustPositive"));
@@ -463,6 +532,7 @@ function applyChamfer(
 
     const q1 = p.add(u1.multiply(distance));
     const q2 = p.add(u2.multiply(distance));
+    const virtual = anchorVirtualCorner(solver, corner, p, ownPins);
     for (const id of corner.jointIds) solver.removeConstraint(id);
     solver.setPointPosition(corner.ref1, q1.x, q1.y);
     solver.setPointPosition(corner.ref2, q2.x, q2.y);
@@ -476,6 +546,15 @@ function applyChamfer(
         kind: ConstraintKind.P2PCoincident,
         refs: [corner.ref2, { entityId: chamferId, pointIndex: 1 }],
     });
+    if (virtual !== undefined) {
+        // the sharp corner is still there to measure from, so the cut is the two setbacks
+        // along the sides — the side dimensions keep reading to that corner and nothing
+        // outside the cut moves
+        for (const end of [corner.ref1, corner.ref2]) {
+            solver.addConstraint({ kind: ConstraintKind.P2PDistance, refs: [virtual, end], datum: distance });
+        }
+        return Result.ok(undefined);
+    }
     // the chamfer's own span, and the two trimmed lengths it cuts back. All three are
     // needed: the lengths alone leave the two cut ends free to pull apart, so the
     // corner opens up (measured: a sketch that starts at 4 DOF and comes back at 8,
@@ -490,28 +569,30 @@ function applyChamfer(
         datum: q1.distanceTo(q2),
     });
     for (let i = 0; i < lines.length; i++) {
-        pinLength(solver, lines[i], kept[i]);
+        pinLength(solver, lines[i], kept[i], ownPins);
     }
     return Result.ok(undefined);
 }
 
 /**
- * Dimensions a line by its own two endpoints. When one is already there it is either an
- * earlier corner of this same batch or a pre-existing literal dimension on the edge
- * (`confirmCorner` refuses those written as an expression), so it is re-dimensioned to
- * the length the trim leaves — adding a second would be two constraints on one length
- * and the solve would come back conflicting.
+ * Dimensions a line by its own two endpoints. When this batch already pinned it — the line
+ * is a side of an earlier corner too — that pin is re-dimensioned to the length the trim
+ * leaves: adding a second would be two constraints on one length and the solve would come
+ * back conflicting.
  */
-function pinLength(solver: SketchSolver, line: number, length: number): void {
+function pinLength(solver: SketchSolver, line: number, length: number, ownPins: Set<number>): void {
     const refs = lineRefs(line);
     const key = refs.map(pointRefKey).sort().join("|");
     const existing = solver
         .toData()
         .constraints.find(
-            (c) => c.kind === ConstraintKind.P2PDistance && c.refs.map(pointRefKey).sort().join("|") === key,
+            (c) =>
+                ownPins.has(c.id) &&
+                c.kind === ConstraintKind.P2PDistance &&
+                c.refs.map(pointRefKey).sort().join("|") === key,
         );
     if (existing === undefined) {
-        solver.addConstraint({ kind: ConstraintKind.P2PDistance, refs, datum: length });
+        ownPins.add(solver.addConstraint({ kind: ConstraintKind.P2PDistance, refs, datum: length }));
         return;
     }
     solver.setDatumSource(existing.id, length);

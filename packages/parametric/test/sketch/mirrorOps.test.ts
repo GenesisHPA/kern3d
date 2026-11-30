@@ -194,7 +194,7 @@ describe("mirrorEntities", () => {
                 ],
             });
             solver.solve(true);
-            const corners = findCorners(solver, [vertical, horizontal], 1e-6, "fillet");
+            const corners = findCorners(solver, [vertical, horizontal], 1e-6);
             expect(corners.isOk).toBe(true);
             const fillet = applyCornerOps(solver, corners.isOk ? corners.value : [], {
                 method: "fillet",

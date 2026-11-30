@@ -2895,7 +2895,7 @@ export default {
         "error.sketch.cornerJoinsAnotherEntityTrimThat":
             "В углу сходится ещё один элемент — сначала обрежьте это соединение",
         "error.sketch.cornerCarriesConstraintThatTrimWould{0}":
-            "На углу есть зависимость ({0}), которую обрезка нарушит",
+            "Зависимость ({0}) на углу нельзя перенести на острый угол — удалите её перед скруглением или фаской",
         "error.sketch.sketchCouldNotSolveAfterChange{0}": "После изменения эскиз не решается ({0})",
         "error.sketch.cornerHasZeroLengthSide": "У угла есть сторона нулевой длины",
         "error.sketch.filletRadiusMustPositive": "Радиус скругления должен быть больше нуля",

@@ -11,6 +11,7 @@ import {
 import {
     arcAngles,
     ConstraintKind,
+    originRef,
     type SketchEntityData,
     type SketchPointRef,
 } from "../../src/sketch/sketchModel";
@@ -402,13 +403,13 @@ describe("applyCornerOps fillet", () => {
     test("rounds a rectangle over two passes, keeping the first arcs tangent", () => {
         const { solver, lines } = rectangleSolver();
         try {
-            const first = findCorners(solver, lines.slice(0, 3), TOLERANCE, "fillet");
+            const first = findCorners(solver, lines.slice(0, 3), TOLERANCE);
             expect(first.isOk).toBe(true);
             expect(first.value.length).toBe(2);
             expect(applyCornerOps(solver, first.value, { method: "fillet", radius: 1 }).isOk).toBe(true);
             solver.solve(true);
 
-            const second = findCorners(solver, lines.slice(2), TOLERANCE, "fillet");
+            const second = findCorners(solver, lines.slice(2), TOLERANCE);
             expect(second.isOk).toBe(true);
             expect(second.value.length).toBe(1);
             expect(applyCornerOps(solver, second.value, { method: "fillet", radius: 1 }).isOk).toBe(true);
@@ -445,16 +446,21 @@ describe("applyCornerOps fillet", () => {
         }
     });
 
-    test("rejects a corner that carries a dimension", () => {
+    test("accepts a corner that carries a side dimension, which moves to the sharp corner", () => {
         const { solver, horizontal, vertical } = rightAngleSolver();
         try {
-            solver.addConstraint({
+            const dim = solver.addConstraint({
                 kind: ConstraintKind.P2PDistance,
                 refs: [ref(horizontal, 0), ref(horizontal, 1)],
                 datum: 10,
             });
             const found = findCorners(solver, [horizontal, vertical], TOLERANCE);
-            expect(found.isOk).toBe(false);
+            expect(found.isOk).toBe(true);
+            expect(applyCornerOps(solver, found.value, { method: "fillet", radius: 2 }).isOk).toBe(true);
+            const point = solver.entities().find((e) => e.type === "point")!;
+            const moved = solver.toData().constraints.find((c) => c.id === dim)!;
+            expect(moved.refs).toEqual([ref(point.id, 0), ref(horizontal, 1)]);
+            expect(moved.datum).toBe(10);
         } finally {
             solver.dispose();
         }
@@ -494,19 +500,18 @@ describe("applyCornerOps chamfer", () => {
     });
 
     // The same cross-pass case as the fillet above, one step further along: a chamfer
-    // leaves a length dimension on each edge it cuts, and that dimension is a blocker
-    // for a *fillet* (nothing would re-dimension it) but not for another chamfer, which
-    // re-dimensions the edge as it trims. So the pre-flight lets a chamfer through and
-    // the trimmed lengths must come out right across the two passes.
+    // leaves a length dimension on each edge it cuts, and the second pass finds it on the
+    // corner it trims. It moves to that corner's virtual sharp point, where it still reads
+    // the length it was given, so the trimmed lengths must come out right across the passes.
     test("chamfers a rectangle over two passes, re-dimensioning the shared edges", () => {
         const { solver, lines } = rectangleSolver();
         try {
-            const first = findCorners(solver, lines.slice(0, 3), TOLERANCE, "chamfer");
+            const first = findCorners(solver, lines.slice(0, 3), TOLERANCE);
             expect(first.isOk).toBe(true);
             expect(applyCornerOps(solver, first.value, { method: "chamfer", distance: 1 }).isOk).toBe(true);
             solver.solve(true);
 
-            const second = findCorners(solver, lines.slice(2), TOLERANCE, "chamfer");
+            const second = findCorners(solver, lines.slice(2), TOLERANCE);
             expect(second.isOk).toBe(true);
             expect(applyCornerOps(solver, second.value, { method: "chamfer", distance: 1 }).isOk).toBe(true);
             solver.solve(true);
@@ -631,9 +636,9 @@ describe("applyCornerOps chamfer", () => {
         }
     });
 
-    // A chamfer re-dimensions the edge it trims, which is fine for a literal but would
-    // overwrite the user's formula with a plain number.
-    test("rejects an edge whose length is written as an expression", () => {
+    // A chamfer used to re-dimension the edge it trims, overwriting the user's formula with a
+    // plain number, so it refused one. The formula now moves to the sharp corner untouched.
+    test("keeps an edge length written as an expression, measured to the sharp corner", () => {
         const solver = new SketchSolver(Plane.XY, undefined, scopeOf({ w: length(20) }));
         try {
             const horizontal = solver.addLine(0, 0, 10, 0);
@@ -645,10 +650,15 @@ describe("applyCornerOps chamfer", () => {
             });
             expect(solver.setDatumSource(dim, "w / 2").isOk).toBe(true);
 
-            const found = findCorners(solver, [horizontal, vertical], TOLERANCE, "chamfer");
-            expect(found.isOk).toBe(false);
-            // the formula is untouched, not replaced by the 8 the cut would leave
+            const found = findCorners(solver, [horizontal, vertical], TOLERANCE);
+            expect(found.isOk).toBe(true);
+            expect(applyCornerOps(solver, found.value, { method: "chamfer", distance: 2 }).isOk).toBe(true);
+            expect(["Ok", "OkUnderconstrained"]).toContain(solver.solve(true).result);
+            // the formula is untouched, not replaced by the 8 the cut leaves
             expect(solver.toData().constraints.find((c) => c.id === dim)?.datum).toBe("w / 2");
+            // and it still reads 10 to the sharp corner: the far end stays where it was
+            expect(solver.entity(horizontal)!.params[2]).toBeCloseTo(10, 6);
+            expect(solver.entity(horizontal)!.params[0]).toBeCloseTo(2, 6);
         } finally {
             solver.dispose();
         }
@@ -691,7 +701,7 @@ describe("a rectangle carrying the gaps between its edges", () => {
     test.each(["fillet", "chamfer"] as const)("is trimmed at every corner (%s)", (method) => {
         const { solver, lines } = dimensionedRectangleSolver();
         try {
-            const found = findCorners(solver, lines, TOLERANCE, method);
+            const found = findCorners(solver, lines, TOLERANCE);
             expect(found.isOk).toBe(true);
             expect(found.value.length).toBe(4);
             expect(applyCornerOps(solver, found.value, smallTrim(method)).isOk).toBe(true);
@@ -708,7 +718,7 @@ describe("a rectangle carrying the gaps between its edges", () => {
         const { solver, lines } = dimensionedRectangleSolver();
         const [bottom, right, top, left] = lines;
         try {
-            const found = findCorners(solver, lines, TOLERANCE, "fillet");
+            const found = findCorners(solver, lines, TOLERANCE);
             expect(found.isOk).toBe(true);
             expect(applyCornerOps(solver, found.value, smallTrim("fillet")).isOk).toBe(true);
             solver.solve(true);
@@ -723,8 +733,9 @@ describe("a rectangle carrying the gaps between its edges", () => {
     });
 
     // The allowance is the parallelism, not the kind: sliding a point along its own edge does
-    // bring it nearer a line that does not run alongside that edge.
-    test("still refuses a point-to-line distance to a line that is not parallel", () => {
+    // bring it nearer a line that does not run alongside that edge — so that one is about the
+    // corner point and moves to the virtual sharp corner instead.
+    test("moves a point-to-line distance to a line that is not parallel onto the sharp corner", () => {
         const { solver, lines } = rectangleSolver();
         const [bottom, , top, left] = lines;
         try {
@@ -733,10 +744,306 @@ describe("a rectangle carrying the gaps between its edges", () => {
                 refs: [ref(left, 0), ref(bottom, 0), ref(bottom, 1)],
             });
 
-            const found = findCorners(solver, [left, top], TOLERANCE, "fillet");
+            const found = findCorners(solver, [left, top], TOLERANCE);
+            expect(found.isOk).toBe(true);
+            expect(applyCornerOps(solver, found.value, { method: "fillet", radius: 1 }).isOk).toBe(true);
+            const point = solver.entities().find((e) => e.type === "point")!;
+            const moved = solver.toData().constraints.find((c) => c.kind === ConstraintKind.P2LDistance)!;
+            expect(moved.refs[0]).toEqual(ref(point.id, 0));
+            expect(solver.diagnose().conflicting).toEqual([]);
+        } finally {
+            solver.dispose();
+        }
+    });
+});
+
+/**
+ * The profile of the user report: an 80×50 rectangle drawn from the origin — its lower-left
+ * corner coincident with the sketch origin, every edge horizontal or vertical — optionally
+ * carrying the length of its left side (50) and of its bottom (80) as dimensions on the
+ * edges' own endpoints.
+ */
+function originProfile(options: { leftLength?: boolean; bottomLength?: boolean; axes?: boolean } = {}) {
+    const solver = new SketchSolver(Plane.XY);
+    const bottom = solver.addLine(0, 0, 80, 0);
+    const right = solver.addLine(80, 0, 80, 50);
+    const top = solver.addLine(80, 50, 0, 50);
+    const left = solver.addLine(0, 50, 0, 0);
+    const joints: [number, number, number, number][] = [
+        [bottom, 1, right, 0],
+        [right, 1, top, 0],
+        [top, 1, left, 0],
+        [left, 1, bottom, 0],
+    ];
+    for (const [a, ai, b, bi] of joints) {
+        solver.addConstraint({ kind: ConstraintKind.P2PCoincident, refs: [ref(a, ai), ref(b, bi)] });
+    }
+    if (options.axes !== false) {
+        for (const line of [bottom, top]) {
+            solver.addConstraint({ kind: ConstraintKind.Horizontal, refs: [ref(line, 0), ref(line, 1)] });
+        }
+        for (const line of [left, right]) {
+            solver.addConstraint({ kind: ConstraintKind.Vertical, refs: [ref(line, 0), ref(line, 1)] });
+        }
+    }
+    const origin = solver.addConstraint({
+        kind: ConstraintKind.P2PCoincident,
+        refs: [ref(bottom, 0), originRef()],
+    });
+    const dims: { left?: number; bottom?: number } = {};
+    if (options.leftLength === true) {
+        dims.left = solver.addConstraint({
+            kind: ConstraintKind.P2PDistance,
+            refs: [ref(left, 0), ref(left, 1)],
+            datum: 50,
+        });
+    }
+    if (options.bottomLength === true) {
+        dims.bottom = solver.addConstraint({
+            kind: ConstraintKind.P2PDistance,
+            refs: [ref(bottom, 0), ref(bottom, 1)],
+            datum: 80,
+        });
+    }
+    expect(["Ok", "OkUnderconstrained"]).toContain(solver.solve(true).result);
+    return { solver, bottom, right, top, left, origin, dims };
+}
+
+/** Every line endpoint but the two the corner op trims, keyed by ref. */
+function untrimmedVertices(
+    solver: SketchSolver,
+    trimmed: readonly SketchPointRef[],
+): Map<string, [number, number]> {
+    const skip = new Set(trimmed.map((r) => `${r.entityId}:${r.pointIndex}`));
+    const vertices = new Map<string, [number, number]>();
+    for (const line of solver.entities().filter((e) => e.type === "line")) {
+        for (const index of [0, 1]) {
+            const key = `${line.id}:${index}`;
+            if (!skip.has(key)) vertices.set(key, solver.pointOf(ref(line.id, index)));
+        }
+    }
+    return vertices;
+}
+
+function expectSameVertices(after: Map<string, [number, number]>, before: Map<string, [number, number]>) {
+    for (const [key, [u, v]] of before) {
+        const moved = after.get(key);
+        expect(moved).toBeDefined();
+        expect(Math.hypot(moved![0] - u, moved![1] - v)).toBeLessThan(1e-6);
+    }
+}
+
+function spanOf(solver: SketchSolver, a: SketchPointRef, b: SketchPointRef): number {
+    const [p, q] = [solver.pointOf(a), solver.pointOf(b)];
+    return Math.hypot(q[0] - p[0], q[1] - p[1]);
+}
+
+function virtualCorner(solver: SketchSolver): SketchEntityData {
+    const points = solver.entities().filter((e) => e.type === "point");
+    expect(points.length).toBe(1);
+    expect(points[0].construction).toBe(true);
+    return points[0];
+}
+
+/** The fillet arc sits inside the corner: tangent to both sides, its centre on the profile's side of both. */
+function expectFilletInside(solver: SketchSolver, bottom: number, left: number, radius: number) {
+    const arc = arcEntity(solver);
+    const invariants = filletInvariants(solver, bottom, left, arc.id);
+    expect(invariants.radius).toBeCloseTo(radius, 6);
+    expect(invariants.toLine1).toBeCloseTo(radius, 6);
+    expect(invariants.toLine2).toBeCloseTo(radius, 6);
+    expect(arc.params[0]).toBeCloseTo(radius, 6);
+    expect(arc.params[1]).toBeCloseTo(radius, 6);
+}
+
+const trimAt = (method: "fillet" | "chamfer", size: number): CornerOptions =>
+    method === "fillet" ? { method, radius: size } : { method, distance: size };
+
+describe("the virtual sharp corner", () => {
+    // The user report: a fillet R10 on the corner drawn at the origin moved the rest of the
+    // profile by the radius, because the coincidence with the origin stayed on the trimmed
+    // endpoint and the solve dragged it — and the whole side with it — back onto the origin.
+    test.each([
+        "fillet",
+        "chamfer",
+    ] as const)("a %s on the corner at the origin moves nothing outside the corner", (method) => {
+        const { solver, bottom, left, origin, dims } = originProfile({ leftLength: true });
+        try {
+            const corner = cornerOf(solver, bottom, left);
+            const before = untrimmedVertices(solver, [corner.ref1, corner.ref2]);
+            const dofs = solver.diagnose().dofs;
+
+            expect(applyCornerOps(solver, [corner], trimAt(method, 10)).isOk).toBe(true);
+            expect(["Ok", "OkUnderconstrained"]).toContain(solver.solve(true).result);
+
+            expectSameVertices(untrimmedVertices(solver, [corner.ref1, corner.ref2]), before);
+            // the trimmed ends slid 10 along their own sides, away from the origin
+            expect(solver.pointOf(ref(bottom, 0))[0]).toBeCloseTo(10, 6);
+            expect(solver.pointOf(ref(bottom, 0))[1]).toBeCloseTo(0, 6);
+            expect(solver.pointOf(ref(left, 1))[0]).toBeCloseTo(0, 6);
+            expect(solver.pointOf(ref(left, 1))[1]).toBeCloseTo(10, 6);
+            if (method === "fillet") expectFilletInside(solver, bottom, left, 10);
+
+            // the origin and the 50 now hold the virtual corner, which sits on the origin
+            const point = virtualCorner(solver);
+            const constraints = solver.toData().constraints;
+            expect(constraints.find((c) => c.id === origin)!.refs).toEqual([ref(point.id, 0), originRef()]);
+            const length = constraints.find((c) => c.id === dims.left)!;
+            expect(length.refs).toEqual([ref(left, 0), ref(point.id, 0)]);
+            expect(length.datum).toBe(50);
+            expect(spanOf(solver, ref(left, 0), ref(point.id, 0))).toBeCloseTo(50, 6);
+            expect(solver.pointOf(ref(point.id, 0))[0]).toBeCloseTo(0, 6);
+            expect(solver.pointOf(ref(point.id, 0))[1]).toBeCloseTo(0, 6);
+
+            expect(solver.diagnose().conflicting).toEqual([]);
+            expect(solver.diagnose().redundant).toEqual([]);
+            // the virtual corner brings its own two degrees of freedom and takes them back
+            expect(solver.diagnose().dofs).toBe(dofs);
+        } finally {
+            solver.dispose();
+        }
+    });
+
+    test("a corner nothing pins gets no virtual corner — the trim works as before", () => {
+        const { solver, lines } = rectangleSolver();
+        try {
+            const found = findCorners(solver, lines.slice(0, 2), TOLERANCE);
+            expect(applyCornerOps(solver, found.value, { method: "fillet", radius: 2 }).isOk).toBe(true);
+            expect(solver.entities().filter((e) => e.type === "point")).toEqual([]);
+            expect(kindsOf(solver, ConstraintKind.PointOnLine)).toBe(0);
+        } finally {
+            solver.dispose();
+        }
+    });
+
+    test.each([
+        "fillet",
+        "chamfer",
+    ] as const)("a corner coincident with the origin alone keeps the free profile where it was (%s)", (method) => {
+        const { solver, bottom, left } = originProfile({ axes: false });
+        try {
+            const corner = cornerOf(solver, bottom, left);
+            const before = untrimmedVertices(solver, [corner.ref1, corner.ref2]);
+            expect(applyCornerOps(solver, [corner], trimAt(method, 10)).isOk).toBe(true);
+            expect(["Ok", "OkUnderconstrained"]).toContain(solver.solve(true).result);
+
+            expectSameVertices(untrimmedVertices(solver, [corner.ref1, corner.ref2]), before);
+            const point = virtualCorner(solver);
+            expect(solver.pointOf(ref(point.id, 0))[0]).toBeCloseTo(0, 6);
+            expect(solver.pointOf(ref(point.id, 0))[1]).toBeCloseTo(0, 6);
+            expect(solver.diagnose().conflicting).toEqual([]);
+        } finally {
+            solver.dispose();
+        }
+    });
+
+    test.each([
+        "fillet",
+        "chamfer",
+    ] as const)("both side lengths keep reading to the sharp corner (%s)", (method) => {
+        const { solver, bottom, left, dims } = originProfile({ leftLength: true, bottomLength: true });
+        try {
+            const corner = cornerOf(solver, bottom, left);
+            const before = untrimmedVertices(solver, [corner.ref1, corner.ref2]);
+            expect(applyCornerOps(solver, [corner], trimAt(method, 10)).isOk).toBe(true);
+            expect(["Ok", "OkUnderconstrained"]).toContain(solver.solve(true).result);
+            // still fully defined: the trim neither frees nor over-constrains anything
+            expect(solver.diagnose().dofs).toBe(0);
+
+            expectSameVertices(untrimmedVertices(solver, [corner.ref1, corner.ref2]), before);
+            const point = ref(virtualCorner(solver).id, 0);
+            const constraints = solver.toData().constraints;
+            expect(constraints.find((c) => c.id === dims.left)!.datum).toBe(50);
+            expect(constraints.find((c) => c.id === dims.bottom)!.datum).toBe(80);
+            expect(spanOf(solver, ref(left, 0), point)).toBeCloseTo(50, 6);
+            expect(spanOf(solver, point, ref(bottom, 1))).toBeCloseTo(80, 6);
+            expect(solver.diagnose().redundant).toEqual([]);
+        } finally {
+            solver.dispose();
+        }
+    });
+
+    // A corner found by position, with each end coincident with the origin on its own: both
+    // coincidences come out as the same one on the virtual corner, and only one may stay.
+    test("two coincidences with the origin collapse into one", () => {
+        const solver = new SketchSolver(Plane.XY);
+        try {
+            const a = solver.addLine(0, 0, 20, 0);
+            const b = solver.addLine(0, 0, 0, 20);
+            for (const line of [a, b]) {
+                solver.addConstraint({
+                    kind: ConstraintKind.P2PCoincident,
+                    refs: [ref(line, 0), originRef()],
+                });
+            }
+            const found = findCorners(solver, [a, b], TOLERANCE);
+            expect(found.isOk).toBe(true);
+            expect(applyCornerOps(solver, found.value, { method: "fillet", radius: 5 }).isOk).toBe(true);
+            const point = virtualCorner(solver);
+            const toOrigin = solver
+                .toData()
+                .constraints.filter((c) => c.refs.some((r) => r.entityId === originRef().entityId));
+            expect(toOrigin.map((c) => c.refs)).toEqual([[ref(point.id, 0), originRef()]]);
+            expect(solver.diagnose().redundant).toEqual([]);
+        } finally {
+            solver.dispose();
+        }
+    });
+
+    test("editing the fillet radius later moves nothing outside the corner either", () => {
+        const { solver, bottom, left } = originProfile({ leftLength: true, bottomLength: true });
+        try {
+            const corner = cornerOf(solver, bottom, left);
+            const before = untrimmedVertices(solver, [corner.ref1, corner.ref2]);
+            expect(applyCornerOps(solver, [corner], { method: "fillet", radius: 10 }).isOk).toBe(true);
+            solver.solve(true);
+
+            const radius = solver.toData().constraints.find((c) => c.kind === ConstraintKind.Radius)!;
+            solver.setDatum(radius.id, 15);
+            expect(["Ok", "OkUnderconstrained"]).toContain(solver.solve(true).result);
+            expectSameVertices(untrimmedVertices(solver, [corner.ref1, corner.ref2]), before);
+            expectFilletInside(solver, bottom, left, 15);
+            const point = ref(virtualCorner(solver).id, 0);
+            expect(solver.pointOf(point)[0]).toBeCloseTo(0, 6);
+            expect(solver.pointOf(point)[1]).toBeCloseTo(0, 6);
+        } finally {
+            solver.dispose();
+        }
+    });
+
+    // What undo does in the editor: it hands the solver the data it had before the commit.
+    test.each(["fillet", "chamfer"] as const)("undo restores the corner exactly (%s)", (method) => {
+        const { solver, bottom, left } = originProfile({ leftLength: true });
+        try {
+            const snapshot = solver.toData();
+            expect(applyCornerOps(solver, [cornerOf(solver, bottom, left)], trimAt(method, 10)).isOk).toBe(
+                true,
+            );
+            solver.solve(true);
+
+            solver.reset(snapshot);
+            solver.solve(true);
+            expect(solver.toData()).toEqual(snapshot);
+        } finally {
+            solver.dispose();
+        }
+    });
+
+    // The one constraint on the corner the virtual corner cannot take: a midpoint of the side
+    // reads the corner end as one end of a segment, and the solver takes a segment only as two
+    // points of one line.
+    test("refuses a midpoint of a trimmed side, and says why", () => {
+        const { solver, bottom, left } = originProfile();
+        try {
+            const mid = solver.addPoint(0, 25);
+            solver.addConstraint({
+                kind: ConstraintKind.Midpoint,
+                refs: [ref(mid, 0), ref(left, 0), ref(left, 1)],
+            });
+            const found = findCorners(solver, [bottom, left], TOLERANCE);
             expect(found.isOk).toBe(false);
             expect(found.isOk ? "" : found.error).toBe(
-                "error.sketch.cornerCarriesConstraintThatTrimWouldP2LDistance",
+                "error.sketch.cornerCarriesConstraintThatTrimWouldMidpoint",
             );
         } finally {
             solver.dispose();

@@ -23,9 +23,6 @@ import { SketchConstraintCommand } from "./sketchConstraints";
  * `sketch.toggleConstruction`, and what makes box-selecting a profile's edges work.
  */
 abstract class SketchCornerCommand extends SketchConstraintCommand {
-    /** Which corner op this is — the corner pre-flight is op-aware (see `findCorners`). */
-    protected abstract readonly method: CornerOptions["method"];
-
     /** The command's length parameter, resolved against the document's parameters. */
     protected abstract resolveValue(): Result<number>;
 
@@ -45,7 +42,7 @@ abstract class SketchCornerCommand extends SketchConstraintCommand {
 
     /** Corners among the picked lines, reporting why a valid-looking pick found none. */
     private cornersOf(editor: SketchEditor, lineIds: readonly number[]): SketchCorner[] | undefined {
-        const found = findCorners(editor.solver, lineIds, cornerTolerance(editor), this.method);
+        const found = findCorners(editor.solver, lineIds, cornerTolerance(editor));
         if (!found.isOk) {
             PubSub.default.pub("displayValidation", found.error);
             return undefined;
@@ -130,8 +127,6 @@ function cornerTolerance(editor: SketchEditor): number {
 
 @command({ key: "sketch.fillet", icon: "icon-fillet2D" })
 export class SketchFilletCommand extends SketchCornerCommand {
-    protected readonly method = "fillet";
-
     @property("circle.radius", { unit: LENGTH_UNITS })
     get radius(): ParameterValue {
         return this.getPrivateValue("radius", 10);
@@ -151,8 +146,6 @@ export class SketchFilletCommand extends SketchCornerCommand {
 
 @command({ key: "sketch.chamfer", icon: "icon-chamfer2D" })
 export class SketchChamferCommand extends SketchCornerCommand {
-    protected readonly method = "chamfer";
-
     @property("common.length", { unit: LENGTH_UNITS })
     get length(): ParameterValue {
         return this.getPrivateValue("length", 10);
