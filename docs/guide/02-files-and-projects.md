@@ -238,7 +238,7 @@ DXF, SVG, картинки, OBJ, 3MF, PLY в 3D-модель **не импорт
 
 | В списке «Формат» | Что это | Для чего |
 |---|---|---|
-| `.step` | STEP, точная твердотельная модель | Другие CAD: Fusion, SolidWorks, Компас, FreeCAD |
+| `.step` | STEP, точная твердотельная модель | Другие CAD: SolidWorks, Компас, FreeCAD |
 | `.iges` | IGES, точная модель (старый формат) | Старые CAD и CAM |
 | `.brep` | BREP ядра OpenCascade | FreeCAD и программы на OpenCascade |
 | `.stl` | STL, **текстовый** (ASCII) | Печать; файл больше по размеру |
