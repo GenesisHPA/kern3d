@@ -10,6 +10,7 @@ export const LINKS = {
     releases: `https://github.com/${REPO}/releases/latest`,
     issues: `https://github.com/${REPO}/issues`,
     wiki: `https://github.com/${REPO}/wiki`,
+    group: "https://t.me/kern3d",
 };
 const LATEST_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
 

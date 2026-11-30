@@ -129,7 +129,7 @@ function helpText(me, where = "private") {
         "В личке просто напишите вопрос, например: <i>как вращать модель</i>.",
         `В группе бот отвечает, если упомянуть ${escapeHtml(name)}, ответить на его сообщение или начать сообщение со знака «?».`,
         "",
-        `Нашли ошибку? <a href="${LINKS.issues}">GitHub Issues</a> или напишите в группу.`,
+        `Нашли ошибку? <a href="${LINKS.issues}">GitHub Issues</a> или напишите в <a href="${LINKS.group}">группу Kern3D</a>.`,
     ].join("\n");
 }
 
