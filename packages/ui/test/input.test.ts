@@ -20,6 +20,51 @@ describe("Input", () => {
         });
     });
 
+    // the sketch's dimension fields taught Tab as «next value»; in this box it used to move the
+    // focus into the panel, so «60 Tab 40» lost the 60 and the box the keys after it
+    describe("Tab", () => {
+        const press = (input: Input, key: string, shiftKey = false) => {
+            const event = new KeyboardEvent("keydown", { key, shiftKey, cancelable: true, bubbles: true });
+            mustQuery<HTMLInputElement>(input, "input").dispatchEvent(event);
+            return event;
+        };
+
+        test("should start the next value and keep the focus where it is", () => {
+            const input = new Input("60", () => Result.ok("ok"));
+            const event = press(input, "Tab");
+            expect(event.defaultPrevented).toBe(true);
+            expect(input.text).toBe("60,");
+        });
+
+        test("should not add a second separator or one before any number", () => {
+            const input = new Input("60,", () => Result.ok("ok"));
+            press(input, "Tab");
+            expect(input.text).toBe("60,");
+            const empty = new Input("", () => Result.ok("ok"));
+            press(empty, "Tab");
+            expect(empty.text).toBe("");
+        });
+
+        test("should keep Shift+Tab in the box without changing it", () => {
+            const input = new Input("60", () => Result.ok("ok"));
+            const event = press(input, "Tab", true);
+            expect(event.defaultPrevented).toBe(true);
+            expect(input.text).toBe("60");
+        });
+
+        test("should hand the typed pair to the handler on Enter", () => {
+            const seen: string[] = [];
+            const input = new Input("60", (text) => {
+                seen.push(text);
+                return Result.ok(text);
+            });
+            press(input, "Tab");
+            mustQuery<HTMLInputElement>(input, "input").value += "40";
+            press(input, "Enter");
+            expect(seen).toEqual(["60,40"]);
+        });
+    });
+
     describe("setText", () => {
         test("should replace text the box wrote itself", () => {
             const input = new Input("10", () => Result.ok("ok"));

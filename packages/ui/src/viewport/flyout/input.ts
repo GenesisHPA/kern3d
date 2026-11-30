@@ -98,12 +98,26 @@ export class Input extends HTMLElement implements IDisposable {
         e.stopPropagation();
         if (e.key === "Enter") {
             this.processEnterKey();
+        } else if (e.key === "Tab") {
+            // Tab is the next value here, as in the sketch's dimension fields: left to the
+            // browser it moved the focus into the panel, «60 Tab 40» lost the 60 and the box
+            // the keys after it
+            e.preventDefault();
+            if (!e.shiftKey) this.nextValue();
         } else if (e.key === "Escape") {
             this._cancelledCallbacks.forEach((callback) => callback());
         } else {
             this.removeTip();
         }
     };
+
+    /** The value separator at the end, once: «60» becomes «60,» and the next number is the second one. */
+    private nextValue() {
+        const text = this.textbox.value.trimEnd();
+        if (text !== "" && !text.endsWith(",")) this.textbox.value = `${text},`;
+        this.caretToEnd();
+        this.removeTip();
+    }
 
     private processEnterKey() {
         this.textbox.readOnly = true;
