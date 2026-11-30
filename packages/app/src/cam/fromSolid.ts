@@ -656,15 +656,22 @@ export function jobFromSolid(r: SolidReading, tools: readonly CamTool[], margin 
         shift,
         stock: { minX: 0, minY: 0, width: w, height: hgt, top: 0, bottom: -thick },
         // roughing in its own order: each level starts where the one above it ended
-        operations: [...roughing, ...holes, ...byTool(finishing), ...byTool(edgeOps), ...cut],
+        operations: [...roughing, ...holes, ...byTool(finishing, tools), ...byTool(edgeOps), ...cut],
         notes: [...new Set(notes)],
     };
 }
 
-/** One tool's operations together (in the order its first one came), the order within kept. */
-function byTool<T extends { toolId: string }>(ops: T[]): T[] {
+/**
+ * One tool's operations together, the order within kept; given the tools, the larger cutters
+ * first (finishing: the big cutter takes what it reaches, the smaller one only what is left).
+ */
+function byTool<T extends { toolId: string }>(ops: T[], tools?: readonly CamTool[]): T[] {
     const order: string[] = [];
     for (const o of ops) if (!order.includes(o.toolId)) order.push(o.toolId);
+    if (tools) {
+        const d = (id: string) => tools.find((t) => t.id === id)?.diameter ?? 0;
+        order.sort((a, b) => d(b) - d(a));
+    }
     return order.flatMap((id) => ops.filter((o) => o.toolId === id));
 }
 
