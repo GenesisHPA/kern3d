@@ -29,7 +29,7 @@ export interface MillJob {
     /** Shapes brought in (SVG, the model): named outlines operations take their geometry from. */
     shapes: { id: string; name: string; rings: Pt[][]; points: Pt[] }[];
     /** The body the job was read from (shown on the stock): its id and where it was moved to. */
-    model?: { bodyId: string; shift: [number, number, number] };
+    model?: { bodyId: string; shift: [number, number, number]; flip?: boolean };
 }
 
 export function defaultMillJob(): MillJob {
@@ -151,7 +151,11 @@ export function parseMillJob(json: string | undefined): MillJob {
                 Array.isArray(raw.model.shift) &&
                 raw.model.shift.length === 3 &&
                 raw.model.shift.every((v: unknown) => typeof v === "number" && Number.isFinite(v))
-                    ? { bodyId: raw.model.bodyId, shift: raw.model.shift }
+                    ? {
+                          bodyId: raw.model.bodyId,
+                          shift: raw.model.shift,
+                          flip: raw.model.flip === true ? true : undefined,
+                      }
                     : undefined,
         };
     } catch {

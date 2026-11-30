@@ -344,13 +344,19 @@ export class MillEditor {
     }
 
     /** The body's triangles in world mm, faces as index ranges. */
-    private bodyMesh(bodyId: string) {
+    private bodyMesh(bodyId: string, flip = false) {
         const node = this.node.document.modelManager.findNode((n) => n.id === bodyId);
         if (!(node instanceof ShapeNode) || !node.shape.isOk) return undefined;
         const faces = node.shape.value.mesh.faces;
         if (!faces || faces.index.length === 0) return undefined;
         const world = node.worldTransform();
         const position = new Float32Array(world.ofPoints(faces.position));
+        // side B: the part turned over about X (Y and Z reversed — still a proper turn)
+        if (flip)
+            for (let i = 0; i < position.length; i += 3) {
+                position[i + 1] = -position[i + 1];
+                position[i + 2] = -position[i + 2];
+            }
         return {
             name: node.name,
             position,
@@ -363,16 +369,16 @@ export class MillEditor {
      * «Распознать деталь»: the body read as a 2.5D part — the stock set round it, a pocket per
      * level (each from the one above), the holes through, the outline cut out with tabs.
      */
-    private readPart(bodyId: string) {
-        const mesh = this.bodyMesh(bodyId);
+    private readPart(bodyId: string, setup: "single" | "A" | "B" = "single") {
+        const mesh = this.bodyMesh(bodyId, setup === "B");
         const reading = mesh && readSolid(mesh);
         if (!mesh || !reading) {
             PubSub.default.pub("showToast", "mill.modelEmpty" as never);
             return;
         }
-        const made = jobFromSolid(reading, this.data.tools);
+        const made = jobFromSolid(reading, this.data.tools, 8, { setup });
         this.data.stock = made.stock;
-        this.data.model = { bodyId, shift: made.shift };
+        this.data.model = { bodyId, shift: made.shift, flip: setup === "B" ? true : undefined };
         for (const op of made.operations) this.data.operations.push({ ...op, id: Id.generate() });
         this.modelCache = undefined;
         this.commit();
@@ -396,9 +402,9 @@ export class MillEditor {
         if (!m) return undefined;
         const node = this.node.document.modelManager.findNode((n) => n.id === m.bodyId);
         if (!(node instanceof ShapeNode) || !node.shape.isOk) return undefined;
-        const key = `${m.shift.join(",")}|${node.worldTransform().toArray().join(",")}`;
+        const key = `${m.shift.join(",")}|${m.flip ? 1 : 0}|${node.worldTransform().toArray().join(",")}`;
         if (this.modelCache?.key === key && this.modelShape === node.shape.value) return this.modelCache.mesh;
-        const mesh = this.bodyMesh(m.bodyId);
+        const mesh = this.bodyMesh(m.bodyId, m.flip === true);
         if (!mesh) return undefined;
         const position = mesh.position.slice();
         for (let i = 0; i < position.length; i += 3) {
@@ -538,6 +544,7 @@ export class MillEditor {
         if (bodies.length > 0) {
             let body = bodies[0].id;
             let view: ModelView = "top";
+            let setup: "single" | "A" | "B" = "single";
             out.push(
                 el(
                     "div",
@@ -559,7 +566,15 @@ export class MillEditor {
                 el(
                     "div",
                     { className: style.buttons },
-                    button("mill.fromSolid", () => this.readPart(body)),
+                    select(
+                        (["single", "A", "B"] as const).map((v) => ({
+                            value: v,
+                            label: t(`mill.setup.${v}`),
+                        })),
+                        setup,
+                        (v) => (setup = v),
+                    ),
+                    button("mill.fromSolid", () => this.readPart(body, setup)),
                     button("mill.fromModel", () => this.addFromModel(body, view)),
                 ),
             );
