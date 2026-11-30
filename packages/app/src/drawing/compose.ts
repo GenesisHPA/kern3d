@@ -36,6 +36,12 @@ export { fromSheet, placementOf, toSheet, type ViewPlacement } from "./placement
 
 export const DIMENSION_TEXT_HEIGHT = 3.5;
 const ARROW_LENGTH = 3;
+/**
+ * How far from its centre (sheet mm) a radius label is pushed at least. A small round — a
+ * corner's R1 — drew its label right at the arc, over the corner and the two edges meeting
+ * there; along the leader (which points out of the corner) this clears them.
+ */
+export const RADIUS_LABEL_CLEARANCE = 7;
 const ARROW_HALF_WIDTH = 0.55;
 const EXTENSION_OVERSHOOT = 2;
 const EXTENSION_GAP = 1;
@@ -407,6 +413,17 @@ function composeLinear(placement: ViewPlacement, d: LinearDimensionData, comma: 
         );
         result.push(arrow(g.q1[0], g.q1[1], ux, uy, owner), arrow(g.q2[0], g.q2[1], -ux, -uy, owner));
     }
+    const width = estimateTextWidth(label, DIMENSION_TEXT_HEIGHT);
+    if (span < width + 2) {
+        // the label is wider than the gap: it stands beside the dimension, past the second
+        // arrow, on the line extended for it — not across the extension lines
+        const o = span >= 2 * ARROW_LENGTH + 2 ? 1 : ARROW_LENGTH + 4;
+        const end: Point2 = [g.q2[0] + ux * (o + width + 2), g.q2[1] + uy * (o + width + 2)];
+        result.push(line("dimension", [...g.q2, ...end], LINE_WIDTH.thin, owner));
+        const at = o + 1 + width / 2;
+        result.push(textAlong(g.q2[0] + ux * at, g.q2[1] + uy * at, ux, uy, label, owner));
+        return result;
+    }
     const mx = (g.q1[0] + g.q2[0]) / 2;
     const my = (g.q1[1] + g.q2[1]) / 2;
     result.push(textAlong(mx, my, ux, uy, label, owner));
@@ -427,14 +444,17 @@ function composeRadial(placement: ViewPlacement, d: RadialDimensionData, comma: 
     const width = estimateTextWidth(label, DIMENSION_TEXT_HEIGHT);
     const ax = cx + ux * r;
     const ay = cy + uy * r;
-    const tail = width + 3;
+    // a small radius' label goes out along the leader, clear of the corner it rounds
+    const clear = d.kind === "radius" ? Math.max(0, RADIUS_LABEL_CLEARANCE - r) : 0;
+    const tail = width + 3 + clear;
     const start: Point2 = d.kind === "diameter" ? [cx - ux * r, cy - uy * r] : [cx, cy];
     const result: DrawingPrimitive[] = [
         line("dimension", [...start, ax + ux * tail, ay + uy * tail], LINE_WIDTH.thin, owner),
         arrow(ax, ay, ux, uy, owner),
     ];
     if (d.kind === "diameter") result.push(arrow(start[0], start[1], -ux, -uy, owner));
-    result.push(textAlong(ax + ux * (1.5 + width / 2), ay + uy * (1.5 + width / 2), ux, uy, label, owner));
+    const at = 1.5 + clear + width / 2;
+    result.push(textAlong(ax + ux * at, ay + uy * at, ux, uy, label, owner));
     return result;
 }
 

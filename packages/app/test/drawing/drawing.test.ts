@@ -3,7 +3,7 @@
 
 import { type FontOutline, type IDocument, Serializer, Transaction } from "@chili3d/core";
 import { TestDocument } from "@chili3d/core/test-utils";
-import { composeDrawing, formatLength, titleFields } from "../../src/drawing/compose";
+import { composeDrawing, formatLength, RADIUS_LABEL_CLEARANCE, titleFields } from "../../src/drawing/compose";
 import {
     type DrawingData,
     type DrawingViewData,
@@ -209,6 +209,44 @@ describe("composing a sheet", () => {
             90,
             6,
         );
+    });
+
+    test("a small radius' label stands clear of the corner it rounds", () => {
+        const data = drawingWith([view()]);
+        data.dimensions.push(
+            // R1 on a corner at 1:2: half a millimetre on paper
+            { id: "small", kind: "radius", viewId: "v1", center: [99, 39], radius: 1, angle: 45 },
+            { id: "big", kind: "radius", viewId: "v1", center: [50, 20], radius: 20, angle: 45 },
+        );
+        const sheet = composeDrawing(data, new Map([["v1", rectangleGeometry()]]));
+        const textOf = (id: string) =>
+            ofOwner(sheet, `dim:${id}`).find((p) => p.kind === "text") as TextPrimitive;
+        const centre = (cx: number, cy: number) => [150 + (cx - 50) / 2, 150 + (cy - 20) / 2];
+        const [sx, sy] = centre(99, 39);
+        const small = textOf("small");
+        expect(Math.hypot(small.x - sx, small.y - sy)).toBeGreaterThan(RADIUS_LABEL_CLEARANCE);
+        // a large one keeps its label beside the arc, as before
+        const [bx, by] = centre(50, 20);
+        const big = textOf("big");
+        expect(Math.hypot(big.x - bx, big.y - by)).toBeLessThan(10 + 1.5 + 10);
+    });
+
+    test("a dimension too tight for its number puts the number beside it, not across it", () => {
+        const data = drawingWith([view()]);
+        // 2 mm of model at 1:2 is 1 mm of paper: «2» cannot sit between the arrows
+        data.dimensions.push({
+            id: "t",
+            kind: "horizontal",
+            viewId: "v1",
+            a: [10, 0],
+            b: [12, 0],
+            offset: -10,
+        });
+        const sheet = composeDrawing(data, new Map([["v1", rectangleGeometry()]]));
+        const label = ofOwner(sheet, "dim:t").find((p) => p.kind === "text") as TextPrimitive;
+        expect(label.text).toBe("2");
+        // the span runs x ∈ [130, 131] on the sheet; the number stands past its right end
+        expect(label.x).toBeGreaterThan(131 + 3);
     });
 
     test("the title block shows the base view's scale unless one is typed", () => {
