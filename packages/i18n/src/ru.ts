@@ -1085,6 +1085,7 @@ export default {
         "toast.scan.noMesh":
             "В документе нет сетки или тела для этого инструмента — сначала импортируйте скан (STL, OBJ, PLY).",
         "prompt.select.importedBodies": "Выберите импортированные тела и подтвердите (Enter); Esc — отмена",
+        "toast.pick.nothingSelected": "Ничего не выбрано — выберите объект и нажмите Enter (Esc — отмена)",
         "toast.pick.confirm{0}": "Выбрано: {0}. Нажмите Enter, чтобы начать, или выберите ещё; Esc — отмена",
         "progress.preparing": "Подготовка…",
         "toast.document.openedWithErrors{0}": "Документ открыт с ошибками: {0}",

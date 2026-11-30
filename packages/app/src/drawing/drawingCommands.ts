@@ -32,6 +32,7 @@ async function pickBody(document: IDocument): Promise<ShapeNode | undefined> {
     const picked = await document.picker.pickNode("prompt.select.models", controller, {
         multi: false,
         nodeFilter: { allow: isBody },
+        requireSelection: true,
     });
     return picked.find(isBody);
 }

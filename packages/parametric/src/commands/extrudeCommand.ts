@@ -195,6 +195,7 @@ export class SelectSketchProfilesStep implements IStep {
             nodeFilter: { allow: this.allowNode },
             selectedState: SELECTED_FACE_STATE,
             sortDetected: prioritizeSketchFaces,
+            requireSelection: true,
         });
         if (shapes.length === 0) return undefined;
         return { view, shapes, nodes: [shapes[0].owner.node], type: "shape" };

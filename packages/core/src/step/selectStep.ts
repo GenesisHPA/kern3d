@@ -100,6 +100,8 @@ export class SelectShapeStep extends SelectStep {
             highlightState: this.options?.highlightState,
             canFinish: this.options?.canFinish,
             showConfirmControl: this.options?.showConfirmControl,
+            // an empty result ends the command (see `executeSteps`), so an empty Enter must not
+            requireSelection: true,
         });
         if (shapes.length === 0) return undefined;
         return {
@@ -155,6 +157,7 @@ export class SelectNodeStep implements IStep {
             const nodes = await document.picker.pickNode(this.prompt, controller, {
                 nodeFilter: effectiveNodeFilter(this.options),
                 multi: this.options?.multiple,
+                requireSelection: true,
             });
             if (nodes.length === 0) return undefined;
             return {

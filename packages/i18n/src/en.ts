@@ -1269,6 +1269,7 @@ export default {
         "toast.scan.notMesh{0}": "“{0}” does not suit: it needs a mesh (a scan) or a built body.",
         "toast.scan.noMesh": "Nothing in the document for this tool: import a scan (STL, OBJ, PLY) first.",
         "prompt.select.importedBodies": "Select imported bodies and confirm (Enter); Esc cancels",
+        "toast.pick.nothingSelected": "Nothing is selected — pick something, then press Enter (Esc cancels)",
         "toast.pick.confirm{0}": "Selected: {0}. Press Enter to start, or select more; Esc cancels",
         "progress.preparing": "Preparing…",
         "toast.document.openedWithErrors{0}": "The document opened with errors: {0}",

@@ -53,6 +53,7 @@ export class Picker implements IPicker {
         handler.sortDetected = options?.sortDetected;
         handler.finishOnClick = options?.finishOnClick ?? true;
         handler.onDetect = options?.onDetect;
+        handler.requireSelection = options?.requireSelection ?? false;
         await this.pickAsync(handler, prompt, controller, pickControl(multi, options));
         return this.document.selection.getSelectedShapes();
     }
@@ -64,6 +65,7 @@ export class Picker implements IPicker {
     ): Promise<VisualNode[]> {
         const multi = options?.multi ?? false;
         const handler = new NodeSelectionHandler(this.document, multi, controller, options?.nodeFilter);
+        handler.requireSelection = options?.requireSelection ?? false;
         await this.pickAsync(handler, prompt, controller, multi ? "selection" : "none");
         return this.document.selection.getSelectedNodes() as VisualNode[];
     }

@@ -2,7 +2,7 @@
 // See LICENSE file in the project root for full license information.
 
 import type { IDocument } from "../document";
-import type { AsyncController } from "../foundation";
+import { type AsyncController, PubSub } from "../foundation";
 import type { IEventHandler, IView } from "../visual";
 
 const MOUSE_MIDDLE = 4;
@@ -37,6 +37,8 @@ export abstract class SelectionHandler implements IEventHandler {
      * leaves the pick open for the confirm bar / Enter (see `PickShapeOptions.finishOnClick`).
      */
     finishOnClick = true;
+    /** See `PickShapeOptions.requireSelection`: an empty Enter keeps the pick open. */
+    requireSelection = false;
 
     constructor(
         readonly document: IDocument,
@@ -80,6 +82,11 @@ export abstract class SelectionHandler implements IEventHandler {
     protected abstract select(view: IView, event: PointerEvent): number;
 
     protected abstract highlightNext(view: IView): void;
+
+    /** How many things the pick holds right now — what an Enter would confirm. */
+    protected selectedCount(): number {
+        return this.document.selection.getSelectedNodes().length;
+    }
 
     /** In multi mode, returning true after a pick completes the selection immediately. */
     protected canFinishSelection(): boolean {
@@ -161,6 +168,11 @@ export abstract class SelectionHandler implements IEventHandler {
             if (this !== this.document.visual.defaultEventHandler) {
                 event.preventDefault();
                 event.stopImmediatePropagation();
+            }
+            // nothing to confirm: say so and keep waiting — Esc is the way out
+            if (this.controller !== undefined && this.requireSelection && this.selectedCount() === 0) {
+                PubSub.default.pub("showToast", "toast.pick.nothingSelected");
+                return;
             }
             this.cleanHighlights();
             this.controller?.success(); // accept selection

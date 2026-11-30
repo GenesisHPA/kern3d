@@ -3,7 +3,7 @@
 
 import { rs } from "@rstest/core";
 import type { INodeFilter, INodeVisual, ISelection, IShapeFilter, ShapeType, VisualShapeData } from "../src";
-import { AsyncController, Matrix4, ShapeTypes, SubshapeSelectionHandler, VisualStates } from "../src";
+import { AsyncController, Matrix4, PubSub, ShapeTypes, SubshapeSelectionHandler, VisualStates } from "../src";
 import {
     createMockHighlighter,
     createMockSelection,
@@ -676,6 +676,47 @@ describe("SubshapeSelectionHandler", () => {
                 preventDefault: () => {},
                 stopImmediatePropagation: () => {},
             } as KeyboardEvent);
+
+            expect(completed).toBe(true);
+        });
+
+        const enter = () =>
+            ({ key: "Enter", preventDefault: () => {}, stopImmediatePropagation: () => {} }) as KeyboardEvent;
+
+        test("a pick that needs a selection ignores an empty Enter and says why", () => {
+            const controller = new AsyncController();
+            const settled: string[] = [];
+            controller.onCompleted(() => settled.push("success"));
+            controller.onCancelled(() => settled.push("cancel"));
+            const toasts: unknown[] = [];
+            const pub = rs.spyOn(PubSub.default, "pub").mockImplementation(((...args: unknown[]) => {
+                toasts.push(args);
+            }) as any);
+            try {
+                const { handler, view, selection } = setupSubshapeSelectionHandler({ controller });
+                handler.requireSelection = true;
+                selection.getSelectedShapes = () => [];
+
+                handler.keyDown(view, enter());
+
+                expect(settled).toEqual([]);
+                expect(toasts).toEqual([["showToast", "toast.pick.nothingSelected"]]);
+            } finally {
+                pub.mockRestore();
+            }
+        });
+
+        test("with something selected the same Enter confirms", () => {
+            const controller = new AsyncController();
+            let completed = false;
+            controller.onCompleted(() => {
+                completed = true;
+            });
+            const { handler, view, selection } = setupSubshapeSelectionHandler({ controller });
+            handler.requireSelection = true;
+            selection.getSelectedShapes = () => [createVisualShapeData()];
+
+            handler.keyDown(view, enter());
 
             expect(completed).toBe(true);
         });

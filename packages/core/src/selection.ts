@@ -45,6 +45,12 @@ export interface PickShapeOptions {
      * The hover's shape only: a selection already made keeps its own state.
      */
     onDetect?: (detected: VisualShapeData | undefined) => void;
+    /**
+     * Enter (or Space) with nothing selected keeps the pick open and says so, instead of
+     * settling it empty — which a step that needs a pick reads as a cancel, ending the whole
+     * command. For picks where an empty confirm means something ("skip"), leave it unset.
+     */
+    requireSelection?: boolean;
 }
 
 /**
@@ -59,6 +65,12 @@ export type PickControl = "none" | "confirm" | "selection";
 export interface PickNodeOptions {
     nodeFilter?: INodeFilter;
     multi?: boolean;
+    /**
+     * Enter (or Space) with nothing selected keeps the pick open and says so, instead of
+     * settling it empty — which a step that needs a pick reads as a cancel, ending the whole
+     * command. For picks where an empty confirm means something ("skip"), leave it unset.
+     */
+    requireSelection?: boolean;
 }
 
 export interface ISelection extends IDisposable {

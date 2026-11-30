@@ -1172,6 +1172,7 @@ export const I18N_KEYS = [
     "toast.scan.noMesh",
     "prompt.select.importedBodies",
     "toast.pick.confirm{0}",
+    "toast.pick.nothingSelected",
     "progress.preparing",
     "toast.document.openedWithErrors{0}",
     "toast.document.featureFailed{0}{1}",

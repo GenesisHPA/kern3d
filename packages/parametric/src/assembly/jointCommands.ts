@@ -112,6 +112,7 @@ async function pickGeometry(
         const picked = await document.picker.pickShape(prompt, controller, {
             shapeType: JOINT_SHAPE_TYPES,
             nodeFilter: { allow: (node) => isJointGeometryNode(node) && allow(node) },
+            requireSelection: true,
         });
         return controller.result?.status === "success" ? picked.at(0) : undefined;
     } finally {

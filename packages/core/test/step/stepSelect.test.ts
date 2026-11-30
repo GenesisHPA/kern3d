@@ -75,6 +75,28 @@ describe("SelectShapeStep", () => {
         controller.dispose();
     });
 
+    test("asks the picker to keep an empty Enter from ending the command", async () => {
+        const pickShape = rs.fn(
+            (_prompt: I18nKeys, _controller: AsyncController, _options?: PickShapeOptions) =>
+                Promise.resolve([]),
+        );
+        const pickNode = rs.fn((_prompt: I18nKeys, _controller: AsyncController, _options?: any) =>
+            Promise.resolve([]),
+        );
+        const doc = new TestDocument({
+            picker: { pickShape, pickNode } as never,
+            selection: createMockSelection(),
+        });
+        const controller = new AsyncController();
+
+        await new SelectShapeStep(ShapeTypes.edge, tip() as never).execute(doc, controller);
+        await new SelectNodeStep(tip() as never).execute(doc, controller);
+
+        expect(pickShape.mock.calls[0][2]?.requireSelection).toBe(true);
+        expect(pickNode.mock.calls[0][2]?.requireSelection).toBe(true);
+        controller.dispose();
+    });
+
     test("should call beforeSelection and afterSelection callbacks", async () => {
         let beforeCalled = false;
         let afterCalled = false;

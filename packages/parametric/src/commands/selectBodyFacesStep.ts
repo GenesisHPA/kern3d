@@ -47,6 +47,7 @@ export class SelectBodyFacesStep implements IStep {
             multi: true,
             nodeFilter: { allow: (node: INode) => node instanceof ParametricBodyNode },
             selectedState: SELECTED_FACE_STATE,
+            requireSelection: true,
         });
         if (shapes.length === 0) return undefined;
         return this.oneBody(view, shapes);

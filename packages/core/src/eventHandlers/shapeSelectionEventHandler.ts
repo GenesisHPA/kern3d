@@ -68,6 +68,10 @@ export abstract class ShapeSelectionHandler extends SelectionHandler {
         this._lockDetected = undefined;
     }
 
+    protected override selectedCount(): number {
+        return this.document.selection.getSelectedShapes().length;
+    }
+
     /** The pointer left the viewport: nothing is aimed at any more. */
     override pointerOut(view: IView, event: PointerEvent): void {
         super.pointerOut(view, event);

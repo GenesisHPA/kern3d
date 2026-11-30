@@ -185,6 +185,7 @@ async function pickOne(
         const picked = await document.picker.pickShape(prompt, controller, {
             shapeType: ALIGN_SHAPE_TYPES,
             nodeFilter,
+            requireSelection: true,
         });
         return controller.result?.status === "success" ? picked.at(0) : undefined;
     } finally {

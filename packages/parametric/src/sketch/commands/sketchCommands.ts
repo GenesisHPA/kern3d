@@ -451,6 +451,7 @@ async function pickSketch(document: IDocument, controller: AsyncController): Pro
 
     const picked = await document.picker.pickNode("prompt.select.sketch", controller, {
         nodeFilter: { allow: (node) => node instanceof SketchNode },
+        requireSelection: true,
     });
     controller.dispose();
     document.selection.clearSelection();
