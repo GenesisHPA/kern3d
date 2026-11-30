@@ -867,3 +867,56 @@ export function roughLevels(
     const lowest = Math.max(f.bottom, f.top - maxDepth);
     return withFlats(f, levelsDown(f.top, lowest, stepDown), lowest, limit, tips);
 }
+
+/**
+ * The height a cutter may hop across at between two points: over every cell on the way the
+ * highest of the part (the tip's own height there) and the stock left under the whole cutter
+ * (`stock`, inside `limit`; the stock's top outside it), plus `clearance`.
+ */
+export function linkHeights(
+    f: HeightField,
+    tips: Float32Array,
+    stock: Float32Array,
+    tool: CamTool,
+    limit: Pt[][] | undefined,
+    clearance: number,
+): (a: Pt, b: Pt) => number {
+    const inLimit = limit ? maskOf(f, limit) : undefined;
+    const { cols, rows, cell } = f;
+    // the stock under the cutter's disk: the highest of it within its radius
+    const n = Math.ceil(tool.diameter / 2 / cell);
+    const top = new Float32Array(stock.length);
+    for (let k = 0; k < stock.length; k++) top[k] = inLimit && inLimit[k] === 0 ? f.top : stock[k];
+    const under = new Float32Array(stock.length).fill(-Infinity);
+    for (let r = 0; r < rows; r++)
+        for (let c = 0; c < cols; c++) {
+            let m = -Infinity;
+            for (let dr = -n; dr <= n; dr++) {
+                const rr = r + dr;
+                if (rr < 0 || rr >= rows) continue;
+                const w = Math.floor(Math.sqrt(Math.max(0, n * n - dr * dr)));
+                for (let dc = -w; dc <= w; dc++) {
+                    const cc = c + dc;
+                    if (cc < 0 || cc >= cols) continue;
+                    const v = top[rr * cols + cc];
+                    if (v > m) m = v;
+                }
+            }
+            under[r * cols + c] = Math.max(m, tips[r * cols + c]);
+        }
+    return (a, b) => {
+        const d = Math.hypot(b.x - a.x, b.y - a.y);
+        const steps = Math.max(1, Math.ceil(d / cell));
+        let hi = -Infinity;
+        for (let i = 0; i <= steps; i++) {
+            const x = a.x + ((b.x - a.x) * i) / steps;
+            const y = a.y + ((b.y - a.y) * i) / steps;
+            const c = Math.round((x - f.minX) / cell);
+            const r = Math.round((y - f.minY) / cell);
+            // off the grid: the stock's top
+            const v = c < 0 || r < 0 || c >= cols || r >= rows ? f.top : under[r * cols + c];
+            if (v > hi) hi = v;
+        }
+        return hi + clearance;
+    };
+}

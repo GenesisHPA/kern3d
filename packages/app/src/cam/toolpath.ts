@@ -4,7 +4,15 @@
 import { type CamTool, isKnife, knifeOf } from "./camTools";
 import { knifeCanDo, knifeLineMoves, knifeRingMoves } from "./dragKnife";
 import { intersectRegions, offsetRegion, oriented, type Pt, region, ringArea, ringLength } from "./offset";
-import { finish3d, type HeightField, rough3d, roughFloorOf, roughLevels, tipHeights } from "./surface3d";
+import {
+    finish3d,
+    type HeightField,
+    linkHeights,
+    rough3d,
+    roughFloorOf,
+    roughLevels,
+    tipHeights,
+} from "./surface3d";
 
 /**
  * 2.5D milling operations: a profile (a part cut out, on, outside or inside its outline), a
@@ -207,9 +215,21 @@ class Path {
             this.moves.push({ type, x, y, z, feedScale: this.feedScale });
         else this.moves.push({ type, x, y, z });
     }
+    /**
+     * The height a move from `a` to `b` may cross at (clear of the part and the stock left under
+     * the whole cutter, with a margin), when the operation knows it; else the safe height.
+     */
+    linkZ?: (a: Pt, b: Pt) => number;
     /** Up to safe height, across, down to just above the work. */
     approach(p: Pt) {
         const l = this.last();
+        if (l !== undefined && this.linkZ) {
+            // only as high as the way across needs (a short hop, not up to the safe height)
+            const z = Math.min(this.h.safeZ, Math.max(l.z, this.linkZ(l, p)));
+            this.push("rapid", l.x, l.y, z);
+            this.push("rapid", p.x, p.y, z);
+            return;
+        }
         if (l !== undefined) this.push("rapid", l.x, l.y, this.h.safeZ);
         this.push("rapid", p.x, p.y, this.h.safeZ);
         this.push("rapid", p.x, p.y, this.h.clearance);
@@ -455,6 +475,39 @@ export function operationMoves(
             width: (surface.cols - 1) * surface.cell - 20,
             height: (surface.rows - 1) * surface.cell - 20,
         };
+        // the step-down finishing: the stock its roughing left (its cutter, allowance, levels)
+        let roughFloor: Float32Array | undefined;
+        if (op.cusp !== undefined && op.roughBefore) {
+            const rt: CamTool = {
+                ...tool,
+                kind: "flat",
+                diameter: op.roughBefore.diameter,
+                cornerRadius: 0,
+                angle: 0,
+            };
+            const rTips = tipHeights(surface, rt, op.roughBefore.allowance);
+            roughFloor = roughFloorOf(
+                surface,
+                rTips,
+                roughLevels(
+                    surface,
+                    rTips,
+                    op.roughBefore.stepDown,
+                    op.depth,
+                    op.rings.length > 0 ? op.rings : undefined,
+                ),
+            );
+            // hops between its bands only as high as the stock left and the part need under the
+            // cutter (outside its area the stock's top), a millimetre over
+            path.linkZ = linkHeights(
+                surface,
+                tips,
+                roughFloor,
+                tool,
+                op.rings.length > 0 ? op.rings : undefined,
+                h.clearance,
+            );
+        }
         const levelsCut = rough3d(
             surface,
             tips,
@@ -465,46 +518,7 @@ export function operationMoves(
                 maxDepth: op.depth,
                 climb: op.climb,
                 terrace:
-                    op.cusp !== undefined
-                        ? {
-                              cusp: op.cusp,
-                              band: op.band ?? 2.5,
-                              // the stock the roughing before left (its cutter, allowance, steps)
-                              roughFloor: op.roughBefore
-                                  ? roughFloorOf(
-                                        surface,
-                                        tipHeights(
-                                            surface,
-                                            {
-                                                ...tool,
-                                                kind: "flat",
-                                                diameter: op.roughBefore.diameter,
-                                                cornerRadius: 0,
-                                                angle: 0,
-                                            },
-                                            op.roughBefore.allowance,
-                                        ),
-                                        roughLevels(
-                                            surface,
-                                            tipHeights(
-                                                surface,
-                                                {
-                                                    ...tool,
-                                                    kind: "flat",
-                                                    diameter: op.roughBefore.diameter,
-                                                    cornerRadius: 0,
-                                                    angle: 0,
-                                                },
-                                                op.roughBefore.allowance,
-                                            ),
-                                            op.roughBefore.stepDown,
-                                            op.depth,
-                                            op.rings.length > 0 ? op.rings : undefined,
-                                        ),
-                                    )
-                                  : undefined,
-                          }
-                        : undefined,
+                    op.cusp !== undefined ? { cusp: op.cusp, band: op.band ?? 2.5, roughFloor } : undefined,
             },
             st,
             op.rings.length > 0 ? op.rings : undefined,
