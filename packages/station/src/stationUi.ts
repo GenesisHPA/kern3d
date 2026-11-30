@@ -876,7 +876,7 @@ export class StationUi {
         }
         this.el["jobName"].textContent = job
             ? job.name
-            : "Нет задания — откройте G-code или отправьте с ноутбука";
+            : "Нет задания — откройте G-code или отправьте из Kern3D";
         const p = s.total > 0 ? s.acked / s.total : 0;
         this.el["pct"].textContent = `${Math.round(p * 100)}%`;
         (this.root.querySelector(".rg") as SVGElement).style.strokeDashoffset = String(276.5 * (1 - p));
@@ -1002,7 +1002,7 @@ export class StationUi {
                         h(
                             "small",
                             {},
-                            `${j.source === "network" ? "с ноутбука" : "файл"} · ~${clock(j.estimate)}`,
+                            `${j.source === "network" ? "из Kern3D" : "файл"} · ~${clock(j.estimate)}`,
                         ),
                     ),
                     remove,

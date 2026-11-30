@@ -41,8 +41,13 @@ export function depthLevels(path: ProgramPath): { z: number; colour: string }[] 
 export class PathView {
     private readonly ctx: CanvasRenderingContext2D;
     private path?: ProgramPath;
-    /** Program line (0-based) up to which the path is done. */
-    private doneLine = -1;
+    /**
+     * Where the tool really is on the path: the segment it is cutting and how far along (0…1).
+     * Followed from the tool's position, not from the lines the controller acknowledged — those
+     * run a dozen moves ahead (the planner buffer), which painted the path done too early.
+     */
+    private cursor = -1;
+    private along = 0;
     private tool: Point3 = [0, 0, 0];
     private scale = 1;
     private centre: Point3 = [0, 0, 0];
@@ -56,13 +61,47 @@ export class PathView {
     setPath(path: ProgramPath | undefined) {
         this.path = path;
         this.levels = path ? depthLevels(path) : [];
-        this.doneLine = -1;
+        this.cursor = -1;
+        this.along = 0;
         this.fit();
     }
 
     setProgress(doneLine: number, tool: Point3 | undefined) {
-        this.doneLine = doneLine;
         if (tool) this.tool = tool;
+        const segs = this.path?.segments;
+        if (!segs || doneLine < 0) {
+            this.cursor = -1;
+            this.along = 0;
+            return;
+        }
+        if (!tool) return;
+        // the tool cannot be past what the controller has taken: search up to there only
+        let last = this.cursor < 0 ? 0 : this.cursor;
+        while (last + 1 < segs.length && segs[last + 1].line <= doneLine) last++;
+        const from = Math.max(0, this.cursor);
+        let best = -1;
+        let bestT = 0;
+        let bestD = Number.POSITIVE_INFINITY;
+        for (let i = from; i <= last && i < from + 4000; i++) {
+            const { d, t } = nearest(segs[i].from, segs[i].to, tool);
+            // the first segment the tool is on wins (a pocket passes the same place on every layer)
+            if (d < TOOL_ON_PATH) {
+                best = i;
+                bestT = t;
+                break;
+            }
+            if (d < bestD) {
+                bestD = d;
+                best = i;
+                bestT = t;
+            }
+        }
+        if (best < 0) return;
+        // never back: a jitter of the reported position must not undo the path done
+        if (best > this.cursor || (best === this.cursor && bestT > this.along)) {
+            this.cursor = best;
+            this.along = bestT;
+        }
     }
 
     private resize() {
@@ -97,8 +136,9 @@ export class PathView {
         if (p) this.drawStock(p);
         if (p) {
             ctx.lineCap = "round";
-            for (const s of p.segments) {
-                const done = s.line <= this.doneLine;
+            for (let i = 0; i < p.segments.length; i++) {
+                const s = p.segments[i];
+                const done = i < this.cursor;
                 if (s.rapid) {
                     ctx.strokeStyle = done ? "rgba(255,150,50,.45)" : "rgba(255,255,255,.18)";
                     ctx.lineWidth = dpr;
@@ -113,6 +153,21 @@ export class PathView {
                 ctx.moveTo(...this.iso(s.from));
                 ctx.lineTo(...this.iso(s.to));
                 ctx.stroke();
+                // the segment being cut: done up to where the tool is
+                if (i === this.cursor && this.along > 0 && !s.rapid) {
+                    const at: Point3 = [
+                        s.from[0] + (s.to[0] - s.from[0]) * this.along,
+                        s.from[1] + (s.to[1] - s.from[1]) * this.along,
+                        s.from[2] + (s.to[2] - s.from[2]) * this.along,
+                    ];
+                    ctx.strokeStyle = "rgba(255,150,50,.95)";
+                    ctx.lineWidth = 2.4 * dpr;
+                    ctx.globalAlpha = 1;
+                    ctx.beginPath();
+                    ctx.moveTo(...this.iso(s.from));
+                    ctx.lineTo(...this.iso(at));
+                    ctx.stroke();
+                }
             }
             ctx.setLineDash([]);
             ctx.globalAlpha = 1;
@@ -208,4 +263,17 @@ export class PathView {
         ctx.arc(tip[0], tip[1], 24 * dpr, 0, Math.PI * 2);
         ctx.fill();
     }
+}
+
+/** How close (mm) the reported tool must be to a segment to be on it. */
+const TOOL_ON_PATH = 0.05;
+
+/** The point of segment a–b nearest to p: its distance and where along the segment (0…1). */
+function nearest(a: Point3, b: Point3, p: Point3): { d: number; t: number } {
+    const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const ap = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+    const len2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+    const t = len2 > 0 ? Math.max(0, Math.min(1, (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / len2)) : 0;
+    const q = [a[0] + ab[0] * t - p[0], a[1] + ab[1] * t - p[1], a[2] + ab[2] * t - p[2]];
+    return { d: Math.hypot(q[0], q[1], q[2]), t };
 }

@@ -112,8 +112,8 @@ if (!demo) void jobs.restore().catch(() => {});
 if (demo) {
     machine.addJob("Демо: карман 80×50", demoProgram(), "file");
     setTimeout(() => {
-        machine.addJob("Крышка корпуса (с ноутбука)", demoProgram(), "network");
-        ui.toast("📥 Новое задание с ноутбука");
+        machine.addJob("Крышка корпуса (из Kern3D)", demoProgram(), "network");
+        ui.toast("📥 Новое задание из Kern3D");
     }, 6000);
 }
 
