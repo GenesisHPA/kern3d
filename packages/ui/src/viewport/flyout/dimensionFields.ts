@@ -120,6 +120,10 @@ export class DimensionFieldsLayer extends HTMLElement {
                 field.root.style.display = "";
                 field.root.style.left = `${state.screen.x}px`;
                 field.root.style.top = `${state.screen.y}px`;
+                // centred on the point, then half its own size further out along the side, so
+                // its near edge rather than its middle is what stands off the shape
+                const side = state.screenSide ?? { x: 0, y: 0 };
+                field.root.style.transform = `translate(${-50 + 50 * side.x}%, ${-50 + 50 * side.y}%)`;
             }
         });
         if (model.focusSerial !== this.focusSerial) {

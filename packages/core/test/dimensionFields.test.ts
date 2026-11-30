@@ -124,8 +124,10 @@ describe("DimensionFieldModel", () => {
         model.update(new XYZ({ x: 4, y: 2, z: 0 }), toScreen);
         // width anchor (2, 0) → (20, 0) px, pushed down (−y) by the offset
         expect(model.states[0].screen).toEqual({ x: 20, y: -DIMENSION_FIELD_OFFSET });
+        expect(model.states[0].screenSide).toEqual({ x: 0, y: -1 });
         // no side: drawn on the anchor itself
         expect(model.states[1].screen).toEqual({ x: 40, y: 10 });
+        expect(model.states[1].screenSide).toBeUndefined();
     });
 
     test("listeners hear every change", () => {

@@ -21,8 +21,8 @@ export interface DimensionFieldReading {
     readonly side?: XYZ;
 }
 
-/** How far (px) a field is drawn off its anchor, along its reading's `side`. */
-export const DIMENSION_FIELD_OFFSET = 22;
+/** How far (px) a field's near edge is drawn off its anchor, along its reading's `side`. */
+export const DIMENSION_FIELD_OFFSET = 6;
 
 /**
  * The on-canvas dimension fields a point step offers, written by the command that knows what
@@ -50,6 +50,11 @@ export interface DimensionFieldState {
     locked: boolean;
     /** The anchor in the view's own pixels; undefined until the step has a point to read. */
     screen?: { x: number; y: number };
+    /**
+     * Which way on screen is away from the shape (unit length), when the reading says: the
+     * field stands on that side of `screen` rather than centred on it, so it never covers the edge.
+     */
+    screenSide?: { x: number; y: number };
 }
 
 /** The keys that start typing a value: the ones the single box opens on, too. */
@@ -67,21 +72,22 @@ export function fieldText(field: DimensionField, value: number): string {
     return measurementText(field.measurement, value).value;
 }
 
-/** The reading's anchor on screen, moved off the shape along its side so the field does not cover the edge. */
+/** The reading's anchor on screen, moved off the shape along its side, and that side on screen. */
 function offScreenAnchor(
     reading: DimensionFieldReading,
     toScreen: (point: XYZ) => { x: number; y: number },
-): { x: number; y: number } {
+): { at: { x: number; y: number }; side?: { x: number; y: number } } {
     const at = toScreen(reading.anchor);
-    if (reading.side === undefined) return at;
+    if (reading.side === undefined) return { at };
     const toward = toScreen(reading.anchor.add(reading.side));
     const dx = toward.x - at.x;
     const dy = toward.y - at.y;
     const length = Math.hypot(dx, dy);
-    if (!(length > 1e-6)) return at;
+    if (!(length > 1e-6)) return { at };
+    const side = { x: dx / length, y: dy / length };
     return {
-        x: at.x + (dx / length) * DIMENSION_FIELD_OFFSET,
-        y: at.y + (dy / length) * DIMENSION_FIELD_OFFSET,
+        at: { x: at.x + side.x * DIMENSION_FIELD_OFFSET, y: at.y + side.y * DIMENSION_FIELD_OFFSET },
+        side,
     };
 }
 
@@ -163,7 +169,9 @@ export class DimensionFieldModel {
             const state = this.states[index];
             if (state === undefined) return;
             if (!state.locked) state.text = fieldText(state.field, reading.value);
-            state.screen = offScreenAnchor(reading, toScreen);
+            const placed = offScreenAnchor(reading, toScreen);
+            state.screen = placed.at;
+            state.screenSide = placed.side;
         });
         this.emit();
     }
