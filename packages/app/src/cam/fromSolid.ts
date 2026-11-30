@@ -322,6 +322,10 @@ export function circleOf(ring: readonly Pt[]): { x: number; y: number; d: number
     const rs = ring.map((q) => Math.hypot(q.x - cx, q.y - cy));
     const r = rs.reduce((a, b) => a + b, 0) / rs.length;
     if (r <= 0 || rs.some((x) => Math.abs(x - r) > r * 0.01 + 0.01)) return undefined;
+    // and its area a circle's (a few points equally far from their middle are no circle yet:
+    // a 12-gon arc piece passed for a ⌀24.5 hole the helix bored into the part)
+    const area = Math.abs(ringArea([...ring]));
+    if (Math.abs(area - Math.PI * r * r) > Math.PI * r * r * 0.03) return undefined;
     return { x: cx, y: cy, d: 2 * r };
 }
 
