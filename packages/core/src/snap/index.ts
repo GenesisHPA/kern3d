@@ -2,6 +2,7 @@
 // See LICENSE file in the project root for full license information.
 
 export * from "./dimension";
+export * from "./dimensionFields";
 export * from "./handlers";
 export * from "./snap";
 export * from "./snaps";

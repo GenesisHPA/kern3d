@@ -48,6 +48,9 @@ rs.mock("../src/viewport/flyout", () => ({
     Flyout: function Flyout() {
         return document.createElement("div");
     },
+    DimensionFieldsLayer: function DimensionFieldsLayer() {
+        return Object.assign(document.createElement("div"), { show: () => {}, clear: () => {} });
+    },
 }));
 
 import { Viewport } from "../src/viewport/viewport";

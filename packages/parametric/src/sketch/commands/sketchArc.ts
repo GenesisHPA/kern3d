@@ -4,6 +4,7 @@
 import { command, Dimensions, I18n, type IStep, Precision, PubSub, type XYZ } from "@chili3d/core";
 import type { TentativeEntity } from "../autoConstraints";
 import { arcAngles, rawArcSweep, toUV } from "../sketchModel";
+import { arcSweepFields, polarFields } from "./sketchDimensionFields";
 import { SketchMultistepCommand } from "./sketchMultistepCommand";
 import { type SketchPointSnapData, SketchPointStep } from "./sketchPointStep";
 
@@ -63,6 +64,10 @@ export class SketchArcCommand extends SketchMultistepCommand {
         refPoint: () => this.stepDatas[0].point!,
         dimension: Dimensions.D1,
         preview: this.startPreview,
+        dimensionFields: polarFields(this.editor.node.plane, () => this.stepDatas[0].point!, {
+            label: "R",
+            hint: "prompt.fields.arcRadius",
+        }),
         // the sweep is still open here, so the arc is its whole circle (start = end)
         tentative: (probe) => tentativeArc(this.uvOf(0), probe, probe),
     });
@@ -83,6 +88,11 @@ export class SketchArcCommand extends SketchMultistepCommand {
     private readonly getEndData = (): SketchPointSnapData => ({
         refPoint: () => this.stepDatas[1].point!,
         preview: this.endPreview,
+        dimensionFields: arcSweepFields(
+            this.editor.node.plane,
+            () => this.stepDatas[0].point!,
+            () => this.stepDatas[1].point!,
+        ),
         tentative: (probe) => tentativeArc(this.uvOf(0), this.uvOf(1), probe),
     });
 

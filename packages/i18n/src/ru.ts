@@ -1173,6 +1173,14 @@ export default {
         "navbar.orbit": "Орбита (тянуть левой кнопкой, Esc — выход)",
         "contextMenu.hide": "Скрыть",
         "prompt.typeValue": "или введите число и Enter",
+        "prompt.fields.rectangle": "Наберите ширину, Tab — высота, Enter — построить",
+        "prompt.fields.line": "Наберите длину, Tab — угол, Enter — построить",
+        "prompt.fields.circle": "Наберите диаметр Ø, Enter — построить",
+        "prompt.fields.arcRadius": "Наберите радиус R, Enter — дальше",
+        "prompt.fields.arcSweep": "Наберите угол дуги, Enter — построить",
+        "prompt.fields.polygon": "Наберите размер R, Tab — число сторон, Enter — построить",
+        "prompt.fields.ellipseMajor": "Наберите большой радиус R, Tab — угол, Enter — дальше",
+        "prompt.fields.ellipseMinor": "Наберите малый радиус r, Enter — построить",
         "sketch.size.diameter": "Диаметр Ø",
         "sketch.size.radius": "Радиус R",
         "sketch.size.length": "Длина",
@@ -2321,7 +2329,7 @@ export default {
         "text.depth": "Глубина",
         "prompt.pickNextPointOrFinish": "выберите следующую точку, ESC или Enter — завершить цепочку",
         "prompt.pickOppositeCorner":
-            "выберите противоположный угол или введите ширину,высоту, ESC для отмены",
+            "выберите противоположный угол или наберите ширину и высоту в полях, ESC для отмены",
         "prompt.dragToExtrude":
             "Перетащите стрелку, чтобы задать длину; щёлкните профиль, чтобы переключиться; ESC для отмены",
         "prompt.dragToDraft":

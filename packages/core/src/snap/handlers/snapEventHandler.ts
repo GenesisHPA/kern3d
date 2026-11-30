@@ -11,6 +11,7 @@ import { MeshDataUtils, type ShapeType, ShapeTypes } from "../../shape";
 import { ObjectSnapTypes, ObjectSnapTypeUtils } from "../../snapType";
 import { type IEventHandler, type IView, type MeshOption, screenDistance } from "../../visual";
 import { parseDimensionInput } from "../dimension";
+import { DIMENSION_FIELD_START_KEYS, DimensionFieldModel } from "../dimensionFields";
 import type { ISnap, MouseAndDetected, SnapData, SnapResult } from "../snap";
 
 type SnapState = "idle" | "snapping" | "inputing" | "cancelled" | "completed";
@@ -21,6 +22,14 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
     protected showTempPoint: boolean = true;
     protected _snaped?: SnapResult;
     private _state: SnapState = "idle";
+
+    /** The step's dimension fields (see `SnapData.dimensionFields`), when it has any. */
+    private readonly fields?: DimensionFieldModel;
+    /** Where the pointer put the pick before the typed values moved it. */
+    private rawPoint?: XYZ;
+    /** The view the fields are drawn over: the one the pointer or the keys were last in. */
+    private fieldView?: IView;
+    private fieldsShown = false;
 
     facePreviewOpion: MeshOption = { meshOpacity: 1 };
     /** Mesh option for the snapped-point marker; undefined keeps the default depth-tested rendering. */
@@ -38,6 +47,12 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
         controller.onCompleted(() => this.handleSuccess());
         data.onPreviewReady?.(this.redrawPreview);
         SnapEventHandler.active = this.redrawPreview;
+        if (data.dimensionFields !== undefined) {
+            this.fields = new DimensionFieldModel(data.dimensionFields, {
+                onValuesChanged: this.followTypedValues,
+                onCommit: this.commitFields,
+            });
+        }
     }
 
     /** The redraw of the step being picked right now (see `redrawActivePreview`). */
@@ -68,6 +83,7 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
         if (this._state === "completed") return;
 
         this._state = "completed";
+        this.recordTypedFields();
         this.controller.success();
         this.cleanupResources();
     }
@@ -89,6 +105,10 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
 
     private clearInput() {
         PubSub.default.pub("clearInput");
+        if (this.fieldsShown) {
+            this.fieldsShown = false;
+            PubSub.default.pub("clearDimensionFields");
+        }
     }
 
     pointerMove(view: IView, event: PointerEvent): void {
@@ -100,6 +120,10 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
 
     private updateSnapPoint(view: IView, event: PointerEvent) {
         this.setSnaped(view, event);
+        if (this.fields !== undefined) {
+            this.rawPoint = this._snaped?.point;
+            this.applyFields(view);
+        }
         if (this._snaped) {
             this.showSnapPrompt(this._snaped);
         } else {
@@ -208,6 +232,11 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
     protected formatSnapPrompt(
         snaped: SnapResult,
     ): HTMLElement | { level: MessageType; msg: string; hint?: string } | undefined {
+        if (this.fields !== undefined) {
+            // the fields on the shape are the readout: the tip only says how to type into them
+            const hint = I18n.translate(this.fields.data.hint);
+            return snaped.info ? { level: "info", msg: snaped.info, hint } : { level: "info", msg: hint };
+        }
         let prompt = this.data.prompt?.(snaped);
         if (!prompt) {
             const distance = snaped.distance ?? snaped.refPoint?.distanceTo(snaped.point!);
@@ -319,6 +348,7 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
 
     keyDown(view: IView, event: KeyboardEvent): void {
         this.data.onKeyDown?.(event);
+        if (this.fields !== undefined && this.handleFieldKey(view, event, this.fields)) return;
 
         if (event.key === "Escape") {
             this._snaped = undefined;
@@ -346,6 +376,89 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
     protected followSnapedSign(refPoint: XYZ, axis: XYZ, value: number): number {
         const offset = this._snaped?.point?.sub(refPoint).dot(axis);
         return offset !== undefined && offset < -Precision.Distance ? -value : value;
+    }
+
+    /**
+     * The keys a step with dimension fields takes for them: a digit (or «-», «#») starts the
+     * first field, Tab moves between them, Enter builds from what was typed and Escape takes the
+     * typing back before it would cancel the step. Every one is claimed with `preventDefault` at
+     * once — a browser that saw the digit would put it into its find bar (Firefox), and a Tab it
+     * saw would move the focus off the viewport.
+     *
+     * True when the key was the fields'; false leaves it to the step as before.
+     */
+    private handleFieldKey(view: IView, event: KeyboardEvent, fields: DimensionFieldModel): boolean {
+        this.fieldView = view;
+        if (event.key === "Escape") {
+            if (!fields.escape()) return false;
+            event.preventDefault();
+            return true;
+        }
+        if (event.key === "Tab") {
+            event.preventDefault();
+            this.applyFields(view);
+            fields.next(event.shiftKey);
+            return true;
+        }
+        if (event.key === "Enter" && fields.values().some((value) => value !== undefined)) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            fields.commit();
+            return true;
+        }
+        if (!DIMENSION_FIELD_START_KEYS.includes(event.key)) return false;
+
+        event.preventDefault();
+        this._state = "inputing";
+        fields.typeFirst(event.key);
+        return true;
+    }
+
+    /**
+     * Puts the typed values onto the pick: the point the pointer would place, moved so every
+     * typed size holds, and the fields' readouts and places refreshed from it. With nothing
+     * typed the pick is the pointer's own point; with nothing typed and no pointer yet there is
+     * nothing to show.
+     */
+    private applyFields(view: IView): void {
+        const fields = this.fields;
+        if (fields === undefined) return;
+        this.fieldView = view;
+        const values = fields.values();
+        const typed = values.some((value) => value !== undefined);
+        // asked even with nothing typed: a field the user emptied hands its value back this way
+        if (this.rawPoint === undefined && !typed) return;
+        const point = fields.data.apply(this.rawPoint, values);
+
+        this._snaped = { ...(this._snaped ?? { view, shapes: [], type: "input" }), point };
+        fields.update(point, (world) => view.worldToScreen(world));
+        if (!this.fieldsShown) {
+            this.fieldsShown = true;
+            PubSub.default.pub("showDimensionFields", view, fields);
+        }
+    }
+
+    /** A field's text changed: the preview follows the number being typed. */
+    private readonly followTypedValues = () => {
+        if (this.fieldView === undefined) return;
+        this.applyFields(this.fieldView);
+        this.redrawPreview();
+    };
+
+    /** Enter in a field: the pick is where the typed values put it, and it says what was typed. */
+    private readonly commitFields = (values: (number | undefined)[]) => {
+        const view = this.fieldView;
+        if (view === undefined || this.fields === undefined) return;
+        const point = this.fields.data.apply(this.rawPoint, values);
+        this._snaped = { ...(this._snaped ?? { view, shapes: [] }), point, type: "input", fields: values };
+        this.handleSuccess();
+    };
+
+    /** A click while values are typed builds with them too, and says so the same way Enter does. */
+    private recordTypedFields(): void {
+        if (this.fields === undefined || this._snaped === undefined) return;
+        const values = this.fields.values();
+        if (values.some((value) => value !== undefined)) this._snaped.fields = values;
     }
 
     private handleNumericInput(view: IView, event: KeyboardEvent) {

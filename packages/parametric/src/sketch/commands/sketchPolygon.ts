@@ -17,6 +17,7 @@ import { applyPointAutoConstraints } from "../autoConstraints";
 import { ConstraintKind, toUV, toWorld } from "../sketchModel";
 import type { SketchSolver } from "../solver";
 import { centerRef, joinLoop, lineRefs } from "../solverEntities";
+import { polygonFields } from "./sketchDimensionFields";
 import { SketchMultistepCommand } from "./sketchMultistepCommand";
 import { type SketchPointSnapData, SketchPointStep } from "./sketchPointStep";
 
@@ -189,6 +190,13 @@ export class SketchPolygonCommand extends SketchMultistepCommand {
         this.setProperty("polygonMode", value);
     }
 
+    /** A side count typed into the step's field, which the preview and the build take over `sides`. */
+    private typedSides?: number;
+
+    private get effectiveSides(): number {
+        return this.typedSides ?? this.sides;
+    }
+
     private get circumscribed(): boolean {
         return this.polygonMode === POLYGON_CIRCUMSCRIBED;
     }
@@ -201,6 +209,9 @@ export class SketchPolygonCommand extends SketchMultistepCommand {
     }
 
     protected executeMainTask(): void {
+        // a side count typed at the pick is the panel's from now on, as if it had been set there
+        if (this.typedSides !== undefined) this.sides = this.typedSides;
+        this.typedSides = undefined;
         const layout = regularPolygonLayout(this.uvOf(0), this.uvOf(1), this.sides, this.circumscribed);
         if (layout.circumradius < Precision.Distance) {
             PubSub.default.pub("displayValidation", I18n.translate("error.sketch.polygonTooSmallPlace"));
@@ -256,6 +267,14 @@ export class SketchPolygonCommand extends SketchMultistepCommand {
         refPoint: () => this.stepDatas[0].point!,
         dimension: Dimensions.D1,
         preview: this.polygonPreview,
+        dimensionFields: polygonFields(
+            this.editor.node.plane,
+            () => this.stepDatas[0].point!,
+            () => this.effectiveSides,
+            (sides) => {
+                this.typedSides = sides;
+            },
+        ),
     });
 
     private readonly polygonPreview = (point: XYZ | undefined) => {
@@ -264,7 +283,12 @@ export class SketchPolygonCommand extends SketchMultistepCommand {
             return [this.meshPoint(center)];
         }
         const plane = this.editor.node.plane;
-        const layout = regularPolygonLayout(this.uvOf(0), toUV(plane, point), this.sides, this.circumscribed);
+        const layout = regularPolygonLayout(
+            this.uvOf(0),
+            toUV(plane, point),
+            this.effectiveSides,
+            this.circumscribed,
+        );
         const vertices = regularPolygonVertices(layout).map(([u, v]) => toWorld(plane, u, v));
         return [
             this.meshPoint(center),

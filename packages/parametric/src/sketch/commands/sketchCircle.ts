@@ -3,6 +3,7 @@
 
 import { command, Dimensions, formatMeasurement, type IStep, type XYZ } from "@chili3d/core";
 import { ConstraintKind, type SketchConstraintData } from "../sketchModel";
+import { polarFields } from "./sketchDimensionFields";
 import { SketchMultistepCommand } from "./sketchMultistepCommand";
 import { type SketchPointSnapData, SketchPointStep } from "./sketchPointStep";
 
@@ -47,6 +48,12 @@ export class SketchCircleCommand extends SketchMultistepCommand {
                       this.editor.node.plane.projectDistance(this.stepDatas[0].point!, snaped.point) * 2,
                   ),
         preview: this.circlePreview,
+        dimensionFields: polarFields(this.editor.node.plane, () => this.stepDatas[0].point!, {
+            label: "Ø",
+            scale: 2,
+            at: "end",
+            hint: "prompt.fields.circle",
+        }),
         tentative: (probe) => ({ type: "circle", params: circleParams(this.uvOf(0), probe) }),
     });
 

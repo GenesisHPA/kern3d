@@ -6,6 +6,7 @@ import type { IDocument } from "../document";
 import type { I18nKeys } from "../i18n";
 import type { Material } from "../material";
 import type { INode } from "../model";
+import type { DimensionFieldModel } from "../snap/dimensionFields";
 import type { DialogButton, FloatPanelOptions, RibbonWorkspaceKeys } from "../ui";
 import type { CursorType, IView } from "../visual";
 import type { AsyncController } from "./asyncController";
@@ -42,6 +43,8 @@ export interface PubSubEventMap {
     bridgeStatusChanged: (status: BridgeStatus | undefined, title?: string) => void;
     /** Hide the standalone confirm bar (see `showConfirmControl`). */
     clearConfirmControl: () => void;
+    /** Takes down the dimension fields `showDimensionFields` put up. */
+    clearDimensionFields: () => void;
     clearFloatTip: () => void;
     clearInput: () => void;
     clearSelectionControl: () => void;
@@ -77,6 +80,11 @@ export interface PubSubEventMap {
     showConfirmControl: (controller: AsyncController) => void;
     showDialog: (title: I18nKeys, content: HTMLElement, buttons?: DialogButton[] | (() => void)) => void;
     showFloatPanel: (options: FloatPanelOptions) => void;
+    /**
+     * Puts up a point step's dimension fields over `view`, kept by `model`: the viewport draws
+     * them where the model says and hands every key typed into them back to it.
+     */
+    showDimensionFields: (view: IView, model: DimensionFieldModel) => void;
     /** `hint` is a second, smaller line (e.g. that the value can be typed). */
     showFloatTip: (dom: HTMLElement | { level: MessageType; msg: string; hint?: string }) => void;
     /**

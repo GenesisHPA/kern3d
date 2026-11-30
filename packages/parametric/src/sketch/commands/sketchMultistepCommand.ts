@@ -103,10 +103,35 @@ export abstract class SketchMultistepCommand extends MultistepCommand {
      * later segments would otherwise read the pick before them.
      */
     protected typedDimensions(entityId: number): Omit<SketchConstraintData, "id">[] {
+        const fields = this.typedFields(1);
+        if (fields !== undefined) return this.fieldDimensions(entityId, fields);
         if (!this.hasTypedNumber(1)) return [];
 
         const dimension = typedDimension(this.editor.solver, entityId);
         return dimension === undefined ? [] : [dimension];
+    }
+
+    /**
+     * The dimensions the on-canvas fields of the size pick asked for. By default the first field
+     * is the entity's own size (a circle's Ø, an arc's R, a polygon's R), read the way a typed
+     * lone number is (`typedDimension`); a tool whose fields state more says so itself.
+     */
+    protected fieldDimensions(
+        entityId: number,
+        values: readonly (number | undefined)[],
+    ): Omit<SketchConstraintData, "id">[] {
+        if (values[0] === undefined) return [];
+        const dimension = typedDimension(this.editor.solver, entityId);
+        return dimension === undefined ? [] : [dimension];
+    }
+
+    /**
+     * What was typed into the step's dimension fields at the pick at `index`, by field —
+     * undefined where a field was left to the pointer, and undefined as a whole when the pick
+     * was not made with any field typed.
+     */
+    protected typedFields(index: number): readonly (number | undefined)[] | undefined {
+        return this.stepDatas[index]?.fields;
     }
 
     /**

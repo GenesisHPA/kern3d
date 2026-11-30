@@ -10,13 +10,46 @@ import {
     type SnapResult,
     type XYZ,
 } from "@chili3d/core";
-import { type SketchPointRef, toUV } from "../sketchModel";
+import {
+    ConstraintKind,
+    SKETCH_X_AXIS_ID,
+    type SketchConstraintData,
+    type SketchPointRef,
+    toUV,
+} from "../sketchModel";
+import type { SketchSolver } from "../solver";
+import { lineRefs } from "../solverEntities";
+import { polarFields } from "./sketchDimensionFields";
 import { SketchMultistepCommand } from "./sketchMultistepCommand";
 import { type SketchPointSnapData, SketchPointStep } from "./sketchPointStep";
 
 /** Line params in sketch uv for the endpoints `start` and `end`. */
 function lineParams(start: [number, number], end: [number, number]): [number, number, number, number] {
     return [start[0], start[1], end[0], end[1]];
+}
+
+/** How close (degrees) a typed angle must be to a multiple of 90° to be read as horizontal or vertical. */
+const AXIS_ANGLE_TOLERANCE = 1e-6;
+
+/**
+ * What a typed angle states about a line, against the sketch's X axis: horizontal or vertical
+ * for a multiple of 90° — unless the drawing hints already made it so — and otherwise an angle
+ * dimension between the axis and the line. No datum: the geometry, which the typed angle
+ * placed, is its measurement (see `typedDimension`).
+ */
+export function lineAngleConstraints(
+    solver: SketchSolver,
+    lineId: number,
+    angle: number,
+): Omit<SketchConstraintData, "id">[] {
+    const quarter = (((angle % 180) + 180) % 180) / 90;
+    const nearest = Math.round(quarter);
+    if (Math.abs(quarter - nearest) < AXIS_ANGLE_TOLERANCE) {
+        const kind = nearest === 1 ? ConstraintKind.Vertical : ConstraintKind.Horizontal;
+        const held = solver.constraintsOf(new Set([lineId])).some((constraint) => constraint.kind === kind);
+        return held ? [] : [{ kind, refs: lineRefs(lineId) }];
+    }
+    return [{ kind: ConstraintKind.Angle, refs: [...lineRefs(SKETCH_X_AXIS_ID), ...lineRefs(lineId)] }];
 }
 
 /**
@@ -67,6 +100,18 @@ export class SketchLineCommand extends SketchMultistepCommand {
         this.commitNewEntity(id);
     }
 
+    /** The segment's typed length becomes its length dimension, a typed angle its angle to the X axis. */
+    protected override fieldDimensions(
+        entityId: number,
+        values: readonly (number | undefined)[],
+    ): Omit<SketchConstraintData, "id">[] {
+        const [length, angle] = values;
+        return [
+            ...(length === undefined ? [] : [{ kind: ConstraintKind.P2PDistance, refs: lineRefs(entityId) }]),
+            ...(angle === undefined ? [] : lineAngleConstraints(this.editor.solver, entityId, angle)),
+        ];
+    }
+
     /** Adds segments from `step`'s picks until one is cancelled or closes the loop. */
     private async extendChain(step: IStep): Promise<void> {
         while (true) {
@@ -107,6 +152,11 @@ export class SketchLineCommand extends SketchMultistepCommand {
         refPoint: () => this.stepDatas[0].point!,
         dimension: Dimensions.D1D2,
         preview: this.linePreview,
+        dimensionFields: polarFields(this.editor.node.plane, () => this.stepDatas[0].point!, {
+            label: "",
+            angle: true,
+            hint: "prompt.fields.line",
+        }),
         tentative: (probe) => ({ type: "line", params: lineParams(this.uvOf(0), probe) }),
     });
 

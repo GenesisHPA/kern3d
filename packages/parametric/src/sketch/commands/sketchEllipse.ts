@@ -13,7 +13,9 @@ import {
 } from "@chili3d/core";
 import type { TentativeEntity } from "../autoConstraints";
 import { sampleEntity } from "../curveEval";
-import { toUV } from "../sketchModel";
+import { ConstraintKind, type SketchConstraintData, toUV } from "../sketchModel";
+import { centerRef } from "../solverEntities";
+import { ellipseMinorFields, polarFields } from "./sketchDimensionFields";
 import { SketchMultistepCommand } from "./sketchMultistepCommand";
 import { type SketchPointSnapData, SketchPointStep } from "./sketchPointStep";
 
@@ -72,6 +74,22 @@ export class SketchEllipseCommand extends SketchMultistepCommand {
         this.commitNewEntity(this.editor.solver.addEllipse(...params));
     }
 
+    /** A typed minor radius is the distance from the centre to the minor-axis point, as the major one's is. */
+    protected override typedDimensions(entityId: number): Omit<SketchConstraintData, "id">[] {
+        const minor = this.typedFields(2)?.[0];
+        return [
+            ...super.typedDimensions(entityId),
+            ...(minor === undefined
+                ? []
+                : [
+                      {
+                          kind: ConstraintKind.P2PDistance,
+                          refs: [centerRef(entityId), { entityId, pointIndex: 2 }],
+                      },
+                  ]),
+        ];
+    }
+
     /** The centre and the major-axis point are the user's picks; the minor one is projected. */
     protected override autoConstraintPoints(): readonly number[] {
         return [0, 1];
@@ -81,6 +99,11 @@ export class SketchEllipseCommand extends SketchMultistepCommand {
         refPoint: () => this.stepDatas[0].point!,
         dimension: Dimensions.D1,
         preview: this.majorPreview,
+        dimensionFields: polarFields(this.editor.node.plane, () => this.stepDatas[0].point!, {
+            label: "R",
+            angle: true,
+            hint: "prompt.fields.ellipseMajor",
+        }),
     });
 
     private readonly majorPreview = (point: XYZ | undefined): ShapeMeshData[] => {
@@ -94,6 +117,11 @@ export class SketchEllipseCommand extends SketchMultistepCommand {
     private readonly getMinorData = (): SketchPointSnapData => ({
         refPoint: () => this.stepDatas[0].point!,
         preview: this.minorPreview,
+        dimensionFields: ellipseMinorFields(
+            this.editor.node.plane,
+            () => this.stepDatas[0].point!,
+            () => this.stepDatas[1].point!,
+        ),
         tentative: (probe) => tentativeEllipse(this.uvOf(0), this.uvOf(1), probe),
     });
 

@@ -18,6 +18,7 @@ import { ConstraintKind, type SketchPointRef, toUV, toWorld } from "../sketchMod
 import type { SketchSolver } from "../solver";
 import { joinLoop } from "../solverEntities";
 import { typedOffsetDimensions } from "../typedDimension";
+import { rectangleFields } from "./sketchDimensionFields";
 import { SketchMultistepCommand } from "./sketchMultistepCommand";
 import { SketchPointStep } from "./sketchPointStep";
 
@@ -60,9 +61,21 @@ export class SketchRectangleCommand extends SketchMultistepCommand {
         // here the pair IS the size: the width and the height are the gaps across, between each
         // pair of opposite edges. Nothing to suppress either — a rectangle is axis-aligned by
         // construction, so no hinted H/V can disagree with the numbers typed at it.
-        this.solveAndCommit(
-            this.hasTypedOffsets(1) ? typedOffsetDimensions([left, right], [top, bottom]) : [],
-        );
+        this.solveAndCommit(this.sizeDimensions([left, right], [top, bottom]));
+    }
+
+    /**
+     * The width and height dimensions the pick asked for: the ones typed into the fields (either
+     * or both), or both when the old box's pair was typed, and none for a click.
+     */
+    private sizeDimensions(
+        width: readonly [number, number],
+        height: readonly [number, number],
+    ): ReturnType<typeof typedOffsetDimensions> {
+        const both = typedOffsetDimensions(width, height);
+        const fields = this.typedFields(1);
+        if (fields !== undefined) return both.filter((_, index) => fields[index] !== undefined);
+        return this.hasTypedOffsets(1) ? both : [];
     }
 
     private readonly getCornerData = (): PointSnapData => ({
@@ -70,6 +83,7 @@ export class SketchRectangleCommand extends SketchMultistepCommand {
         dimension: Dimensions.D2,
         preview: this.rectanglePreview,
         prompt: this.cornerPrompt,
+        dimensionFields: rectangleFields(this.editor.node.plane, () => this.stepDatas[0].point!),
     });
 
     /**

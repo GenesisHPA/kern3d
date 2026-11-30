@@ -5,18 +5,20 @@ import {
     type Act,
     Binding,
     CAMERA_FLY_DURATION,
+    type DimensionFieldModel,
     type IEventHandler,
     type IView,
     Localize,
     PubSub,
 } from "@chili3d/core";
 import { collection, div, input, label, span, svg } from "@chili3d/element";
-import { Flyout } from "./flyout";
+import { DimensionFieldsLayer, Flyout } from "./flyout";
 import { NavigationBar } from "./navigationBar";
 import style from "./viewport.module.css";
 
 export class Viewport extends HTMLElement {
     private readonly _flyout: Flyout;
+    private readonly _fields = new DimensionFieldsLayer();
     private readonly _eventCaches: [keyof HTMLElementEventMap, (e: any) => void][] = [];
     private readonly _acts: HTMLElement;
 
@@ -119,6 +121,9 @@ export class Viewport extends HTMLElement {
     connectedCallback() {
         this.initEvent();
         this.appendChild(this._flyout);
+        this.appendChild(this._fields);
+        PubSub.default.sub("showDimensionFields", this.showDimensionFields);
+        PubSub.default.sub("clearDimensionFields", this.clearDimensionFields);
         this.view.document.acts.onCollectionChanged(this.onActCollectionChanged);
         this.onActCollectionChanged();
     }
@@ -126,8 +131,22 @@ export class Viewport extends HTMLElement {
     disconnectedCallback() {
         this.removeEvents();
         this._flyout.remove();
+        this._fields.clear();
+        this._fields.remove();
+        PubSub.default.remove("showDimensionFields", this.showDimensionFields);
+        PubSub.default.remove("clearDimensionFields", this.clearDimensionFields);
         this.view.document.acts.removeCollectionChanged(this.onActCollectionChanged);
     }
+
+    /** A step's dimension fields go over the view the step is picking in, and only that one. */
+    private readonly showDimensionFields = (view: IView, model: DimensionFieldModel) => {
+        if (view === this.view) this._fields.show(model);
+        else this._fields.clear();
+    };
+
+    private readonly clearDimensionFields = () => {
+        this._fields.clear();
+    };
 
     dispose() {
         this.removeEvents();

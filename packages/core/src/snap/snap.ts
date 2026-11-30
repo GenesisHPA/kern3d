@@ -8,6 +8,7 @@ import type { IShapeFilter } from "../selectionFilter";
 import type { ShapeMeshData } from "../shape";
 import type { IView, VisualShapeData } from "../visual";
 import type { SnapInput } from "./dimension";
+import type { DimensionFieldsData } from "./dimensionFields";
 
 export interface SnapData {
     preview?: (point: XYZ | undefined) => ShapeMeshData[];
@@ -39,6 +40,12 @@ export interface SnapData {
     includeHiddenVisuals?: boolean;
     afterExecute?: () => void;
     onKeyDown?: (key: KeyboardEvent) => void;
+    /**
+     * The sizes this pick states, shown as editable fields on the preview (a rectangle's width
+     * and height, a line's length and angle). A step that has them takes typed values there
+     * rather than in the single box near the cursor.
+     */
+    dimensionFields?: DimensionFieldsData;
 }
 
 export type SnapType =
@@ -76,6 +83,11 @@ export interface SnapResult {
      * pick writes when it fabricates a result of its own.
      */
     input?: SnapInput;
+    /**
+     * Set when the pick was built from the step's dimension fields: each field's typed value,
+     * undefined where the field was left to the pointer (see `SnapData.dimensionFields`).
+     */
+    fields?: (number | undefined)[];
 }
 
 export interface MouseAndDetected {
