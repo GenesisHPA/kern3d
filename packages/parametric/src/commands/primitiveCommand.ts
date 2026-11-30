@@ -49,6 +49,24 @@ import { normalizeSignedRect, type RectDragData, rectDataOnPlane, signedHeightAx
 
 const OPERATION_NEW: I18nKeys = "option.command.operation.new";
 const OPERATION_JOIN: I18nKeys = "option.command.operation.join";
+const OPERATION_CUT: I18nKeys = "option.command.operation.cut";
+
+/**
+ * The operation a primitive started on a body's face takes from its height's direction: out of
+ * the body — joined to it, into it — cut out of it (a pocket or a hole without a sketch and an
+ * extrude). Only while the operation is still the one set this way (`auto`): one the user picked
+ * in the panel stands. Returns the operation and whether it is still automatic.
+ */
+export function operationForHeight(
+    current: I18nKeys,
+    auto: I18nKeys | undefined,
+    signedHeight: number,
+): { operation: I18nKeys; auto: I18nKeys | undefined } {
+    if (auto === undefined || current !== auto) return { operation: current, auto: undefined };
+    if (Math.abs(signedHeight) < 1e-9) return { operation: current, auto };
+    const want = signedHeight < 0 ? OPERATION_CUT : OPERATION_JOIN;
+    return { operation: want, auto: want };
+}
 
 export { halfOf };
 
@@ -162,7 +180,17 @@ abstract class PrimitiveCommandBase extends MultistepCommand {
         const body = this.bodyOfPick(step);
         if (body === undefined) return;
         this.operation = OPERATION_JOIN;
+        this.autoOperation = OPERATION_JOIN;
         this.targets = { auto: false, ids: [body.id] };
+    }
+
+    /** The face default while the user leaves it: it follows the height (into the body — cut). */
+    private autoOperation: I18nKeys | undefined;
+
+    protected followHeight(signedHeight: number): void {
+        const next = operationForHeight(this.operation, this.autoOperation, signedHeight);
+        this.autoOperation = next.auto;
+        if (next.operation !== this.operation) this.operation = next.operation;
     }
 
     /** The parametric body whose face the first pick landed on, if any. */
@@ -349,6 +377,7 @@ abstract class RoundPrimitiveCommandBase extends PrimitiveCommandBase {
 
     private readonly heightPreview = (end: XYZ | undefined): ShapeMeshData[] => {
         if (end === undefined) return this.circlePreview(this.stepDatas[1].point);
+        this.followHeight(this.signedHeight(end));
         return this.previewWithHeight(end);
     };
 
@@ -375,6 +404,7 @@ abstract class RoundPrimitiveCommandBase extends PrimitiveCommandBase {
     }
 
     protected buildRoundFeature(radius2?: ParameterValue): PrimitiveFeatureData | undefined {
+        this.followHeight(this.signedHeight(this.stepDatas[2].point!));
         const { axis, height } = signedHeightAxis(
             this.stepDatas[1].plane!.normal,
             this.signedHeight(this.stepDatas[2].point!),
@@ -509,6 +539,7 @@ export class PrimitiveBoxCommand extends PrimitiveCommandBase {
         };
         const dx = side(this.dx, rect.dx);
         const dy = side(this.dy, rect.dy);
+        this.followHeight(this.signedHeight(plane, end));
         return [
             this.meshPoint(this.stepDatas[0].point!),
             this.meshPoint(this.stepDatas[1].point!),
@@ -522,6 +553,7 @@ export class PrimitiveBoxCommand extends PrimitiveCommandBase {
 
     protected buildFeature(): PrimitiveFeatureData | undefined {
         const rect = this.rectData(this.stepDatas[1].point!);
+        this.followHeight(this.signedHeight(rect.plane, this.stepDatas[2].point!));
         // Negative height flips the stored axis; negative dx/dy fold into the origin — the
         // feature only ever stores positive sizes (see `primitivePick.ts`). The spans are
         // re-measured against the frame the rebuild will use (`primitiveFrameXvec`), so the
