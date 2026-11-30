@@ -119,6 +119,8 @@ export function defaultTools(): CamTool[] {
         }),
         base(7, "Фасочная 90°", "chamfer", 6, { flutes: 2, rpm: 12000, feed: 600, stepDown: 1 }),
         base(8, "Фреза 2 мм", "flat", 2, { feed: 500, stepDown: 0.6, rpm: 18000 }),
+        base(9, "Фреза 8 мм", "flat", 8, { feed: 1400, stepDown: 2.5, rpm: 12000 }),
+        base(10, "Фреза 10 мм", "flat", 10, { feed: 1600, stepDown: 3, rpm: 10000 }),
     ];
 }
 

@@ -391,7 +391,7 @@ export function jobFromSolid(
     for (const h of r.holes) {
         const c = circleOf(h);
         // drilled only where the tools hold a drill of exactly its size and no cutter bores it
-        const borer0 = c && mills.find((t) => t.diameter <= c.d * 0.8 && t.diameter >= c.d * 0.3);
+        const borer0 = c && mills.find((t) => t.diameter <= c.d * 0.8);
         const drill = c && !borer0 && drills.find((t) => Math.abs(t.diameter - c.d) <= 0.05);
         if (c && drill) {
             const list = drillOps.get(drill.id) ?? [];
@@ -399,7 +399,8 @@ export function jobFromSolid(
             drillOps.set(drill.id, list);
             continue;
         }
-        const borer = c && mills.find((t) => t.diameter <= c.d * 0.8 && t.diameter >= c.d * 0.3);
+        // the largest cutter that fits (a wide hole is spiralled out to its wall)
+        const borer = c && mills.find((t) => t.diameter <= c.d * 0.8);
         if (c && borer) {
             const at = openAt.get(h) ?? 0;
             const key = `${borer.id}|${c.d.toFixed(2)}|${at.toFixed(2)}`;

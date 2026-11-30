@@ -698,6 +698,54 @@ function helixMoves(op: CamOperation, tool: CamTool, h: Heights, stepDown: numbe
     const segments = Math.max(24, Math.ceil((2 * Math.PI * radius) / 0.3));
     // a bore under a level already cleared starts there, not at the top
     const start = thread ? 0 : Math.max(0, Math.min(op.startDepth ?? 0, op.depth));
+    // a hole wider than two cutters: a single helix would leave a core (a slug to fly out) —
+    // bored as industrial machines do it: at each level a helix down near the middle, then a
+    // spiral out to the wall a step-over a turn, and a full turn round the wall
+    if (!thread && hole - 2 * tool.diameter > 0.2) {
+        const level = Math.max(0.1, tool.stepDown > 0 ? tool.stepDown : tool.diameter / 2);
+        const zs = levelsFrom(start, op.depth, level);
+        const r0 = Math.min(radius, tool.diameter * 0.25);
+        const stepOver = Math.max(0.05, Math.min(tool.diameter * 0.6, op.stepOver ?? tool.stepOver));
+        const seg = (r: number) => Math.max(24, Math.ceil((2 * Math.PI * r) / 0.3));
+        for (const c of op.points) {
+            const at = (r: number, a: number, z: number): [number, number, number] => [
+                c.x + r * Math.cos(a),
+                c.y + r * Math.sin(a),
+                z,
+            ];
+            path.approach({ x: c.x + r0, y: c.y });
+            let z = -start;
+            path.push("plunge", ...at(r0, 0, z));
+            for (const lz of zs) {
+                // the helix down at r0 (from the level above), a turn per `pitch`
+                const n0 = seg(r0);
+                const turns = Math.max(1, Math.ceil((z - lz) / pitch));
+                for (let i = 1; i <= turns * n0; i++) {
+                    const t = i / n0;
+                    path.push("feed", ...at(r0, t * 2 * Math.PI, Math.max(lz, z - t * pitch)));
+                }
+                path.push("feed", ...at(r0, 0, lz));
+                // a turn at r0 flat (the helix's floor), then out in a spiral to the wall
+                const n = seg(radius);
+                for (let i = 1; i <= n0; i++) path.push("feed", ...at(r0, (i / n0) * 2 * Math.PI, lz));
+                const spiralTurns = Math.max(0, (radius - r0) / stepOver);
+                const steps = Math.ceil(spiralTurns * n);
+                for (let i = 1; i <= steps; i++) {
+                    const a = (i / n) * 2 * Math.PI;
+                    const r = r0 + ((radius - r0) * i) / steps;
+                    path.push("feed", ...at(r, a, lz));
+                }
+                // round the wall once, then back in to r0 over what is cleared
+                const a0 = (steps / n) * 2 * Math.PI;
+                for (let i = 1; i <= n; i++) path.push("feed", ...at(radius, a0 + (i / n) * 2 * Math.PI, lz));
+                path.push("feed", ...at(r0, a0, lz));
+                path.push("feed", ...at(r0, 0, lz));
+                z = lz;
+            }
+            path.retract();
+        }
+        return path.moves;
+    }
     const turns = (op.depth - start) / pitch;
     const steps = Math.ceil(turns * segments);
     for (const c of op.points) {

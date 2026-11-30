@@ -128,14 +128,33 @@ describe("cam toolpaths", () => {
     test("helix bore: the centre on a circle of (hole - tool)/2, a flat turn at the bottom", () => {
         const m = cutting(
             operationMoves(
-                op({ kind: "helix", depth: 2, holeDiameter: 6, points: [{ x: 0, y: 0 }] }),
+                op({ kind: "helix", depth: 2, holeDiameter: 3.8, points: [{ x: 0, y: 0 }] }),
                 tool,
                 h,
             ),
         );
         const ring = m.filter((p) => Math.hypot(p.x, p.y) > 1e-6);
-        for (const p of ring) expect(Math.hypot(p.x, p.y)).toBeCloseTo(2, 3);
+        for (const p of ring) expect(Math.hypot(p.x, p.y)).toBeCloseTo((3.8 - tool.diameter) / 2, 3);
         expect(m.filter((p) => Math.abs(p.z + 2) < 1e-9).length).toBeGreaterThan(20);
+    });
+
+    test("a hole wider than two cutters: helix down near the middle, spiral out, round the wall", () => {
+        const m = cutting(
+            operationMoves(
+                op({ kind: "helix", depth: 2, holeDiameter: 10, points: [{ x: 0, y: 0 }] }),
+                tool,
+                h,
+            ),
+        );
+        const r = (p: { x: number; y: number }) => Math.hypot(p.x, p.y);
+        const wall = (10 - tool.diameter) / 2;
+        // never past the wall, out to it, and in the middle too (no core left)
+        expect(Math.max(...m.map(r))).toBeLessThanOrEqual(wall + 1e-6);
+        expect(Math.max(...m.map(r))).toBeCloseTo(wall, 3);
+        expect(Math.min(...m.filter((p) => p.z < -0.01).map(r))).toBeLessThanOrEqual(
+            tool.diameter * 0.25 + 1e-6,
+        );
+        expect(Math.min(...m.map((p) => p.z))).toBeCloseTo(-2, 6);
     });
 
     test("thread milling climbs one pitch per turn from the bottom", () => {

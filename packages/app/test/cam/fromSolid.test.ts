@@ -56,7 +56,8 @@ describe("a part read from a solid", () => {
     });
 
     test("the job in the shop's order: all roughing, then finishing, the outline cut out last", () => {
-        const tools = defaultTools();
+        // the 6 mm cutter alone: the order, not the choice of cutters, is what is tested here
+        const tools = defaultTools().filter((t) => t.kind === "flat" && t.diameter === 6);
         const j = jobFromSolid(readSolid(plate)!, tools, 8, { face: 0 });
         expect(j.stock.bottom).toBe(-10);
         const ops = j.operations;
