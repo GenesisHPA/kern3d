@@ -103,3 +103,26 @@ describe("stay-down links", () => {
         }
     });
 });
+
+describe("cavity by cavity", () => {
+    test("a pocket of two separate areas: one all its levels, then the other — no hopping", () => {
+        const left = [
+            { x: 0, y: 0 },
+            { x: 20, y: 0 },
+            { x: 20, y: 20 },
+            { x: 0, y: 20 },
+        ];
+        const right = left.map((q) => ({ x: q.x + 40, y: q.y }));
+        const o = op({ allowance: 0, rings: [left, right], depth: 6, stepDown: 2 });
+        const moves = operationMoves(o, tool, { safeZ: 5, clearance: 1 });
+        const cuts = moves.filter((m) => m.type !== "rapid" && m.z < 0);
+        const sides = cuts.map((m) => (m.x < 30 ? "L" : "R"));
+        // one switch from one side to the other, not one per ring
+        let switches = 0;
+        for (let i = 1; i < sides.length; i++) if (sides[i] !== sides[i - 1]) switches++;
+        expect(switches).toBe(1);
+        // and each side down to the full depth
+        expect(Math.min(...cuts.filter((m) => m.x < 30).map((m) => m.z))).toBeCloseTo(-6, 6);
+        expect(Math.min(...cuts.filter((m) => m.x > 30).map((m) => m.z))).toBeCloseTo(-6, 6);
+    });
+});

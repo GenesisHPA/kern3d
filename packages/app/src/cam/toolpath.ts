@@ -3,7 +3,7 @@
 
 import { type CamTool, isKnife, knifeOf } from "./camTools";
 import { knifeCanDo, knifeLineMoves, knifeRingMoves } from "./dragKnife";
-import { offsetRegion, oriented, type Pt, region, ringLength } from "./offset";
+import { offsetRegion, oriented, type Pt, region, ringArea, ringLength } from "./offset";
 import { finish3d, type HeightField, rough3d, tipHeights } from "./surface3d";
 
 /**
@@ -536,22 +536,47 @@ export function operationMoves(
         return path.moves;
     }
     // pocket: rings from the wall inwards, a step-over apart, cut from the middle out at each level
-    const rounds: Pt[][][] = [];
-    let current = offsetRegion(base, -(radius + op.allowance));
-    while (current.length > 0 && rounds.length < 2000) {
-        rounds.push(current);
-        current = offsetRegion(current, -c.stepOver);
-    }
-    const ordered = rounds.reverse().flat();
+    // — cavity by cavity: each separate area all its levels down before the cutter goes on to the
+    // nearest next one (rings taken by turns across cavities hopped between them every ring)
+    const areas = separateAreas(offsetRegion(base, -(radius + op.allowance)));
     // with a floor allowance the floor is cleared once more at full depth (still off the walls)
     const clearing = finish && finish.floor > 0 ? [...rough, -op.depth] : rough;
-    clearing.forEach((level, i) => {
-        // finishing only: the floor taken from where the roughing stopped
-        const first = finish?.only ? -(op.depth - finish.floor) : -start;
-        const from = i === 0 ? first : clearing[i - 1];
-        for (const r of ordered)
-            cutRing(path, oriented(r, op.climb), [level], { ramp: op.ramp, from, stay: c.stepOver * 1.5 });
-    });
+    const first = finish?.only ? -(op.depth - finish.floor) : -start;
+    let at: Pt = path.last() ?? { x: 0, y: 0 };
+    const left = [...areas];
+    while (left.length > 0) {
+        // the nearest area next
+        let bi = 0;
+        let bd = Infinity;
+        left.forEach((a, i) => {
+            for (const q of a[0]) {
+                const d = Math.hypot(q.x - at.x, q.y - at.y);
+                if (d < bd) {
+                    bd = d;
+                    bi = i;
+                }
+            }
+        });
+        const area = left.splice(bi, 1)[0];
+        const rounds: Pt[][][] = [];
+        let current = area;
+        while (current.length > 0 && rounds.length < 2000) {
+            rounds.push(current);
+            current = offsetRegion(current, -c.stepOver);
+        }
+        const ordered = rounds.reverse().flat();
+        clearing.forEach((level, i) => {
+            // finishing only: the floor taken from where the roughing stopped
+            const from = i === 0 ? first : clearing[i - 1];
+            for (const r of ordered)
+                cutRing(path, oriented(r, op.climb), [level], {
+                    ramp: op.ramp,
+                    from,
+                    stay: c.stepOver * 1.5,
+                });
+        });
+        at = path.last() ?? at;
+    }
     // then the walls (and the islands' walls): light passes at full depth
     if (finish)
         for (const left of finish.allowances)
@@ -826,4 +851,27 @@ function vcarveMoves(op: CamOperation, tool: CamTool, h: Heights): MillMove[] {
         }
     }
     return path.moves;
+}
+
+/** A region's separate areas: each outer ring with the holes inside it. */
+function separateAreas(rings: Pt[][]): Pt[][][] {
+    const outers = rings.filter((r) => ringArea(r) > 0);
+    const holes = rings.filter((r) => ringArea(r) <= 0);
+    const out = outers.map((o) => [o]);
+    for (const h of holes) {
+        const owner = out.find((c) => pointInRing(h[0], c[0]));
+        owner?.push(h);
+    }
+    return out;
+}
+
+function pointInRing(p: Pt, ring: readonly Pt[]): boolean {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const a = ring[i];
+        const b = ring[j];
+        if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x)
+            inside = !inside;
+    }
+    return inside;
 }
