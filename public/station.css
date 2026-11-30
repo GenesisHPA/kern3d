@@ -1927,3 +1927,8 @@ body {
 .screen.view3dOn:not(.mapMode) .viewSwitch .previewBtn {
     display: block;
 }
+/* in 3D the buttons go to the left (no depth legend there): «Прогон» clear of «Замена фрезы» */
+.screen.view3dOn:not(.mapMode) .viewSwitch {
+    left: calc(var(--u) * 1.6);
+    transform: none;
+}

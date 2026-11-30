@@ -223,7 +223,10 @@ export class Stock3D {
                 let best = levels[0];
                 for (const l of levels)
                     if (Math.abs(l.z - seg.to[2]) < Math.abs(best.z - seg.to[2])) best = l;
-                colour.set(best?.colour ?? "#4fd1ff");
+                // «hsl(200 90% 65%)» (many depths) is CSS the colour parser does not read: by hand
+                const hsl = /hsl\(\s*([\d.]+)\s+([\d.]+)%\s+([\d.]+)%/.exec(best?.colour ?? "");
+                if (hsl) colour.setHSL(Number(hsl[1]) / 360, Number(hsl[2]) / 100, Number(hsl[3]) / 100);
+                else colour.set(best?.colour ?? "#4fd1ff");
             }
             col.set([colour.r, colour.g, colour.b, colour.r, colour.g, colour.b], i * 6);
         });
