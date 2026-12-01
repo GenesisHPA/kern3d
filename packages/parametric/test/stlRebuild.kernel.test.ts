@@ -253,6 +253,7 @@ describe.skipIf(corpus === undefined)("STL corpus", () => {
         const report = await rebuildPart(document(), trianglesOf(stl), reference.value, path.basename(file), {
             off,
             sharpRounds,
+            legacySegments: process.env["KERN3D_STL_SEGMENT"] === "legacy",
             progress: process.env["KERN3D_STL_GAPS"] ? gapProgress(log) : undefined,
         });
         setRebuildDebug(undefined);
