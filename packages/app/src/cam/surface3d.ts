@@ -336,7 +336,7 @@ export function rough3d(
         ],
     ];
     const within = limit ? intersect(box, offsetRegion(limit, r * 0.8)) : box;
-    type Node = { z: number; area: Pt[][]; children: Node[] };
+    type Node = { z: number; area: Pt[][]; children: Node[]; top?: number };
     const roots: Node[] = [];
     let above: Node[] = [];
     const band = o.terrace?.band;
@@ -344,14 +344,19 @@ export function rough3d(
     // the tool's centre need only come within its radius of what is left: the cells where stock is
     // left over the level, a radius round them
     const reachCells = Math.ceil(tool.diameter / 2 / f.cell);
+    // the stock as the levels above have left it (from where the roughing stopped, each level
+    // taking its area down to it): a level cuts only round what is still over it — not again
+    // over the steps the levels above have already finished
+    const cur = left ? Float32Array.from(left) : undefined;
     for (const level of levelsAt) {
         let inBand: (k: number) => boolean;
         if (band === undefined) inBand = (k) => tips[k] <= level + 1e-6;
         else if (!left) inBand = (k) => tips[k] <= level + 1e-6 && tips[k] > level - band;
         else {
+            const now = cur ?? left;
             const stock = new Uint8Array(f.z.length);
             for (let k = 0; k < stock.length; k++)
-                if (left[k] > level + 0.01 && f.z[k] < left[k] - 0.01) stock[k] = 1;
+                if (now[k] > level + 0.01 && f.z[k] <= level + 1e-6 && f.z[k] < now[k] - 0.01) stock[k] = 1;
             const near = dilate(f, stock, reachCells);
             inBand = (k) => tips[k] <= level + 1e-6 && tips[k] > level - band && near[k] === 1;
         }
@@ -361,6 +366,46 @@ export function rough3d(
             area,
             children: [] as Node[],
         }));
+        if (cur && here.length > 0) {
+            // what this level takes: under the cutter anywhere its centre goes
+            const swept = dilate(
+                f,
+                maskOf(
+                    f,
+                    here.flatMap((n) => n.area),
+                ),
+                reachCells,
+            );
+            for (let k = 0; k < cur.length; k++) if (swept[k] === 1 && cur[k] > level) cur[k] = level;
+            // the highest stock the roughing left anywhere under the cutter in the area's box:
+            // the cutter comes down to just over it at rapid (not from the top at the plunge
+            // feed) — below the level above it, which has cut its whole column (the order the
+            // areas are cut in is not the order of the levels: a neighbour's levels above may
+            // come later, so not the stock as all the levels above leave it)
+            for (const n of here) {
+                let c0 = Infinity;
+                let c1 = -Infinity;
+                let r0 = Infinity;
+                let r1 = -Infinity;
+                for (const ring of n.area)
+                    for (const q of ring) {
+                        const c = (q.x - f.minX) / f.cell;
+                        const r = (q.y - f.minY) / f.cell;
+                        c0 = Math.min(c0, c);
+                        c1 = Math.max(c1, c);
+                        r0 = Math.min(r0, r);
+                        r1 = Math.max(r1, r);
+                    }
+                const ca = Math.max(0, Math.floor(c0) - reachCells - 1);
+                const cb = Math.min(f.cols - 1, Math.ceil(c1) + reachCells + 1);
+                const ra = Math.max(0, Math.floor(r0) - reachCells - 1);
+                const rb = Math.min(f.rows - 1, Math.ceil(r1) + reachCells + 1);
+                let top = level;
+                for (let r = ra; r <= rb; r++)
+                    for (let c = ca; c <= cb; c++) top = Math.max(top, left![r * f.cols + c]);
+                n.top = top;
+            }
+        }
         for (const n of here) {
             // the area above that holds it (deeper is never wider: it lies in one of them) — the
             // one it overlaps most (an upright wall gives the same outline at both levels, its
@@ -389,7 +434,12 @@ export function rough3d(
         }
         // from the middle out: the first ring the innermost (a band of the step-down finishing
         // is entered just above its own material, not from the top)
-        const start = band === undefined ? from : Math.min(from, n.z + band);
+        const start =
+            band === undefined
+                ? from
+                : n.top !== undefined
+                  ? Math.min(from, n.top)
+                  : Math.min(from, n.z + band);
         if (rounds.length > 0) passes.push({ z: n.z, from: start, rounds: rounds.reverse() });
         // the nearest child first, then on (the cutter stays in the cavity going down)
         for (const c of n.children) walk(c, n.z);

@@ -200,6 +200,13 @@ class Path {
         const l = this.last();
         if (this.fastDown && l && l.type === "rapid" && z < -this.h.clearance)
             this.push("rapid", x, y, z + this.h.clearance);
+        else if (this.linkZ && l && l.type === "rapid") {
+            // the operation knows the stock left: at rapid down to just over it under the cutter
+            // here (a hop may have crossed far higher ground) — not all the way at plunge feed
+            const p = { x, y };
+            const over = this.linkZ(p, p);
+            if (over < l.z - 1e-6 && over > z + 1e-6) this.push("rapid", x, y, over);
+        }
         this.push("plunge", x, y, z);
     }
     push(type: MillMove["type"], x: number, y: number, z: number) {
@@ -434,7 +441,7 @@ export function operationMoves(
         op.kind === "pocket" ||
         op.kind === "profile" ||
         (op.kind === "engrave" && !op.onSurface) ||
-        (op.kind === "rough3d" && op.cusp === undefined);
+        (op.kind === "rough3d" && (op.cusp === undefined || op.roughBefore !== undefined));
     const radius = tool.diameter / 2;
     if (op.kind === "drill") {
         const peck = op.peck > 0 ? op.peck : op.depth;
