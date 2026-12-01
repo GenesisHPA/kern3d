@@ -117,6 +117,17 @@ describe("meshfit regions", () => {
         expect(count(regions, "plane")).toBe(2);
     });
 
+    test("the tolerance: a hundred-thousandth of the diagonal, never under float32's step, times the factor", () => {
+        const near = prepareMesh(weldTriangles(slantedCylinder(10, 20, 0, 48)));
+        expect(meshTolerance(near).distance).toBeCloseTo(near.diagonal * 1e-5, 12);
+        expect(meshTolerance(near, 30).distance).toBeCloseTo(near.diagonal * 3e-4, 12);
+        // a 1 mm part 5 m from the origin: the file's numbers are good to 4·5000·2⁻²³ mm only
+        const far = prepareMesh(
+            weldTriangles(slantedCylinder(0.5, 1, 0, 24).map((x, i) => (i % 3 === 0 ? x + 5000 : x))),
+        );
+        expect(meshTolerance(far).distance).toBeCloseTo(4 * far.reach * 2 ** -23, 12);
+    });
+
     test("the chord deflection is read off the mesh", () => {
         // a cylinder of 10 in 48 facets sags by 10 (1 − cos 3.75°) = 0.0214 mm
         const mesh = weldTriangles(slantedCylinder(10, 20, 0, 48));
