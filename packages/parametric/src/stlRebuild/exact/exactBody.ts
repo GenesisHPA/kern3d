@@ -94,64 +94,66 @@ export async function exactSurfaceBody(
     const fm = prepareMesh(mesh);
     const tol = meshTolerance(fm, options.factor ?? 1);
     const regions = await drive(regionSteps(fm, tol), progress);
+    await progress.report(0.4, "exact.stage.faces");
+    progress.throwIfCancelled();
+    const refused = tooManyFaces(mesh, regions);
+    if (refused !== undefined) return { ...refused, ms: Date.now() - started };
     const regionOf = new Int32Array(mesh.areas.length).fill(-1);
     regions.forEach((r, i) => {
         for (const t of r.tris) regionOf[t] = i;
     });
-    await progress.report(0.4, "exact.stage.faces");
-    progress.throwIfCancelled();
-    const faces = regions.reduce(
-        (n, r) => n + (r.surface === undefined || r.surface.kind === "free" ? r.tris.length : 1),
-        0,
-    );
-    if (faces > MAX_FACES) {
-        const share = regions.reduce(
-            (a, r) =>
-                a +
-                (r.tris.length >= 8 && r.surface !== undefined && r.surface.kind !== "free"
-                    ? r.tris.reduce((s, t) => s + mesh.areas[t], 0)
-                    : 0),
-            0,
-        );
-        const total = mesh.areas.reduce((a, b) => a + b, 0);
-        return {
-            regions: regions.length,
-            exactFaces: 0,
-            meshTriangles: faces,
-            exactShare: share / Math.max(total, 1e-300),
-            closed: false,
-            byKind: {},
-            ms: Date.now() - started,
-            error: "too many faces",
-        };
-    }
     const bounds = boundaries(mesh, fm.neighbours, regionOf, regions.length);
     const build = new BodyBuild(mesh, regions, regionOf, bounds, tol.distance);
     try {
         await build.faceRounds(progress);
         await progress.report(0.85, "exact.stage.sew");
-        let best = build.assemble();
-        // ROUND BY ROUND WHILE IT GETS BETTER: an open shell's regions at its unmet sides go back to
-        // triangles; a closed one the checker refuses gives back the regions at its refused faces
-        // (two slivers of cylinders the sewing could not turn the shell's way: «unorientable»)
-        for (let round = 0; round < CLOSE_ROUNDS && !(best.closed && best.valid); round++) {
-            progress.throwIfCancelled();
-            if (!build.takeBackAt(best.closed ? best.refused : best.free)) break;
-            await build.faceRounds(progress);
-            const next = build.assemble();
-            if (better(next, best)) {
-                best.shape?.dispose();
-                best = next;
-            } else {
-                next.shape?.dispose();
-                break;
-            }
-        }
+        const best = await closeRounds(build, progress);
         await progress.report(1);
         return { ...best.report, shape: best.shape, ms: Date.now() - started };
     } finally {
         build.dispose();
     }
+}
+
+/** The refusal of a mesh that falls apart into more than `MAX_FACES` faces; undefined when it does not. */
+function tooManyFaces(mesh: TriMesh, regions: readonly Region[]): Omit<ExactBodyReport, "ms"> | undefined {
+    const loose = (r: Region) => r.surface === undefined || r.surface.kind === "free";
+    const faces = regions.reduce((n, r) => n + (loose(r) ? r.tris.length : 1), 0);
+    if (faces <= MAX_FACES) return undefined;
+    const areaOf = (r: Region) => r.tris.reduce((s, t) => s + mesh.areas[t], 0);
+    const shown = regions.reduce((a, r) => a + (r.tris.length >= 8 && !loose(r) ? areaOf(r) : 0), 0);
+    const total = mesh.areas.reduce((a, b) => a + b, 0);
+    return {
+        regions: regions.length,
+        exactFaces: 0,
+        meshTriangles: faces,
+        exactShare: shown / Math.max(total, 1e-300),
+        closed: false,
+        byKind: {},
+        error: "too many faces",
+    };
+}
+
+/**
+ * ROUND BY ROUND WHILE IT GETS BETTER: an open shell's regions at its unmet sides go back to
+ * triangles; a closed one the checker refuses gives back the regions at its refused faces (two
+ * slivers of cylinders the sewing could not turn the shell's way: «unorientable»). The best body.
+ */
+async function closeRounds(build: BodyBuild, progress: IProgress): Promise<Assembled> {
+    let best = build.assemble();
+    for (let round = 0; round < CLOSE_ROUNDS && !(best.closed && best.valid); round++) {
+        progress.throwIfCancelled();
+        if (!build.takeBackAt(best.closed ? best.refused : best.free)) break;
+        await build.faceRounds(progress);
+        const next = build.assemble();
+        if (!better(next, best)) {
+            next.shape?.dispose();
+            break;
+        }
+        best.shape?.dispose();
+        best = next;
+    }
+    return best;
 }
 
 /** One body assembled, with what it says of itself. */
