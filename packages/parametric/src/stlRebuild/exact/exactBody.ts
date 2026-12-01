@@ -364,9 +364,10 @@ class BodyBuild {
                 solid = solidsOfShells(shells);
             }
             if (solid !== undefined) {
-                const valid = solid.checkShape();
-                const refused = valid ? [] : refusedFacePoints(solid);
-                return { shape: solid, closed: true, valid, free: [], refused, report: this.report(true) };
+                const checked = this.mended(solid);
+                const valid = checked.checkShape();
+                const refused = valid ? [] : refusedFacePoints(checked);
+                return { shape: checked, closed: true, valid, free: [], refused, report: this.report(true) };
             }
         }
         return {
@@ -377,6 +378,26 @@ class BodyBuild {
             refused: [],
             report: this.report(false),
         };
+    }
+
+    /**
+     * A closed solid the checker refuses, mended (ShapeFix) where that makes it one it takes and keeps
+     * its volume: a triangle face with a side 3e-7 mm long beside a seam's cut was «unorientable»,
+     * and the mending merged it away.
+     */
+    private mended(solid: IShape): IShape {
+        if (solid.checkShape()) return solid;
+        const fixed = solid.fixShape(Math.max(this.tol, 1e-6));
+        const kept =
+            fixed.shapeType === ShapeTypes.solid &&
+            fixed.checkShape() &&
+            Math.abs(fixed.volume() - solid.volume()) <= 1e-6 * Math.abs(solid.volume());
+        if (!kept) {
+            if (fixed !== solid) fixed.dispose();
+            return solid;
+        }
+        solid.dispose();
+        return fixed;
     }
 
     /** The exact regions at the unmet sides go back to triangles; whether any did. */

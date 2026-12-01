@@ -138,8 +138,11 @@ function crossing(
     return { seg, t, point: lerp(a, b, t), angle };
 }
 
-/** OCCT's `Precision::Confusion`: points closer than this are one. */
-const CONFUSION = 1e-7;
+/**
+ * Within this of a vertex a seam passes through it: ten times OCCT's `Precision::Confusion` — a cut
+ * 3e-7 mm off a corner left a side too short to orient.
+ */
+const CONFUSION = 1e-6;
 
 /** A cut at vertex `seg` of the edge; none at an open edge's ends — they are corners already. */
 function atVertex(
