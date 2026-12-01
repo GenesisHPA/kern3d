@@ -6,6 +6,7 @@ import "../assembly/jointCommands";
 import "./alignCommand";
 import "./makeEditableCommand";
 import "./rebuildFromMeshCommand";
+import "./exactSurfacesCommand";
 import "./recoverCylindersCommand";
 import "./axisCommand";
 import "./booleanCommand";
