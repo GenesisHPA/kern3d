@@ -9,12 +9,13 @@ import {
     type IProgress,
     type IShape,
     type IShell,
+    type IVertex,
     NoProgress,
     ShapeTypes,
 } from "@chili3d/core";
 import { solidsOfShells } from "../../commands/meshToSolid";
 import { dot, type TriMesh, type Vec3, vertex, weldTriangles } from "../mesh";
-import { meshTolerance, prepareMesh } from "../meshfit/prep";
+import { chordDeflection, meshTolerance, prepareMesh } from "../meshfit/prep";
 import { type Region, regionSteps } from "../meshfit/split";
 import { type Boundaries, boundaries, OPEN } from "./boundary";
 import { FaceBuilder, faceNormalAt } from "./faces";
@@ -62,8 +63,14 @@ export function setExactDebug(log: ((line: string) => void) | undefined): void {
     EXACT_DEBUG = log;
 }
 
-/** A face whose area falls outside this share of its region's is taken back. */
-const AREA_RATIO: readonly [number, number] = [0.5, 2];
+/**
+ * A face whose area falls outside this share of its region's is taken back. QymCAD's comment says
+ * half to twice, its code 0.9–1.1, and the code is right: at half to twice a corner sphere kept 1.59
+ * times its triangles' area and the solid came out 12 % short (corpus5 corner_lock_body), a face at
+ * 1.9 times made another invalid. A face on the right piece of its surface differs from its
+ * triangles by their chords' sag alone.
+ */
+const AREA_RATIO: readonly [number, number] = [0.9, 1.1];
 /** Rounds of taking faces back; rounds of closing the shell. */
 const FACE_ROUNDS = 6;
 const CLOSE_ROUNDS = 3;
@@ -91,12 +98,15 @@ export async function exactSurfaceBody(
         await build.faceRounds(progress);
         await progress.report(0.85, "exact.stage.sew");
         let best = build.assemble();
-        for (let round = 0; round < CLOSE_ROUNDS && !best.closed; round++) {
+        // ROUND BY ROUND WHILE IT GETS BETTER: an open shell's regions at its unmet sides go back to
+        // triangles; a closed one the checker refuses gives back the regions at its refused faces
+        // (two slivers of cylinders the sewing could not turn the shell's way: «unorientable»)
+        for (let round = 0; round < CLOSE_ROUNDS && !(best.closed && best.valid); round++) {
             progress.throwIfCancelled();
-            if (!build.takeBackAt(best.free)) break;
+            if (!build.takeBackAt(best.closed ? best.refused : best.free)) break;
             await build.faceRounds(progress);
             const next = build.assemble();
-            if (next.closed || next.free.length < best.free.length) {
+            if (better(next, best)) {
                 best.shape?.dispose();
                 best = next;
             } else {
@@ -105,10 +115,30 @@ export async function exactSurfaceBody(
             }
         }
         await progress.report(1);
-        return { ...build.report(best.closed), shape: best.shape, ms: Date.now() - started };
+        return { ...best.report, shape: best.shape, ms: Date.now() - started };
     } finally {
         build.dispose();
     }
+}
+
+/** One body assembled, with what it says of itself. */
+interface Assembled {
+    readonly shape?: IShape;
+    readonly closed: boolean;
+    /** The kernel's checker takes it. */
+    readonly valid: boolean;
+    /** The middles of the sides no second face meets (an open shell). */
+    readonly free: Vec3[];
+    /** Points of the faces the checker refuses (a closed solid). */
+    readonly refused: Vec3[];
+    readonly report: Omit<ExactBodyReport, "ms" | "shape">;
+}
+
+/** A closed valid solid beats a closed one, which beats an open one; open ones by fewer unmet sides. */
+function better(a: Assembled, b: Assembled): boolean {
+    const rank = (x: Assembled) => (x.closed ? (x.valid ? 2 : 1) : 0);
+    if (rank(a) !== rank(b)) return rank(a) > rank(b);
+    return a.closed ? a.refused.length < b.refused.length : a.free.length < b.free.length;
 }
 
 /** Runs the region growing, a repaint and a cancel check between its steps. */
@@ -143,7 +173,13 @@ class BodyBuild {
         this.exact = regions.map((r) => r.surface !== undefined && r.surface.kind !== "free");
         this.faces = regions.map(() => undefined);
         this.dirty = new Set(regions.map((_, i) => i).filter((i) => this.exact[i]));
-        this.builder = new FaceBuilder({ mesh, regions, bounds, tol });
+        this.builder = new FaceBuilder({
+            mesh,
+            regions,
+            bounds,
+            tol,
+            sag: chordDeflection(prepareMesh(mesh)),
+        });
         // the borders cut where the seams of the faces round their axes will run (`seams.ts`)
         const frames = regions.map((_, r) => (this.exact[r] ? this.builder.seamFrame(r) : undefined));
         this.builder.setCuts(seamCuts(mesh, bounds, frames));
@@ -208,6 +244,8 @@ class BodyBuild {
             face.dispose();
             return undefined;
         }
+        if (ratio < 0.9 || ratio > 1.1)
+            EXACT_DEBUG?.(`region ${r} ${kind}: kept at area ratio ${ratio.toFixed(3)}`);
         const [p, n] = this.widest(r);
         const along = faceNormalAt(face, p, Math.max(this.mesh.size * 0.01, 10 * this.tol));
         if (along !== undefined && dot(along, n) < 0) face.reserve();
@@ -241,7 +279,7 @@ class BodyBuild {
     }
 
     /** The faces and the triangles of the regions left as mesh, sewn and closed where they close. */
-    assemble(): { shape?: IShape; closed: boolean; free: Vec3[] } {
+    assemble(): Assembled {
         const all: IFace[] = [];
         for (let r = 0; r < this.regions.length; r++) {
             const f = this.exact[r] ? this.faces[r] : undefined;
@@ -266,7 +304,8 @@ class BodyBuild {
         else {
             if (cut.isOk) cut.value.dispose();
             const shell = shapeFactory.shell(all);
-            if (!shell.isOk) return { closed: false, free: [] };
+            if (!shell.isOk)
+                return { closed: false, valid: false, free: [], refused: [], report: this.report(false) };
             sewn = shell.value.shellSewing(Math.max(this.tol, 1e-6));
         }
         const shells = shellsOf(sewn);
@@ -278,9 +317,20 @@ class BodyBuild {
                 for (const s of shells) s.reserve();
                 solid = solidsOfShells(shells);
             }
-            if (solid !== undefined) return { shape: solid, closed: true, free: [] };
+            if (solid !== undefined) {
+                const valid = solid.checkShape();
+                const refused = valid ? [] : refusedFacePoints(solid);
+                return { shape: solid, closed: true, valid, free: [], refused, report: this.report(true) };
+            }
         }
-        return { shape: sewn, closed: false, free: freeEdgeMiddles(sewn) };
+        return {
+            shape: sewn,
+            closed: false,
+            valid: false,
+            free: freeEdgeMiddles(sewn),
+            refused: [],
+            report: this.report(false),
+        };
     }
 
     /** The exact regions at the unmet sides go back to triangles; whether any did. */
@@ -334,6 +384,19 @@ class BodyBuild {
         for (const f of this.faces) f?.dispose();
         this.builder.dispose();
     }
+}
+
+/** The corners of the faces the kernel's checker refuses: they lie on the regions' borders. */
+function refusedFacePoints(shape: IShape): Vec3[] {
+    const faces = shape.findSubShapes(ShapeTypes.face);
+    const out: Vec3[] = [];
+    for (const bad of shape.checkFaces().filter((f) => !f.isValid)) {
+        for (const v of faces[bad.index]?.findSubShapes(ShapeTypes.vertex) ?? []) {
+            const p = (v as IVertex).point();
+            out.push([p.x, p.y, p.z]);
+        }
+    }
+    return out;
 }
 
 /** The shells of a sewn shape; a lone face (a whole torus or ball) made a shell of its own. */

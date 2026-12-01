@@ -8,7 +8,7 @@ import { cross, dot, normalize, sub, type TriMesh, type Vec3, vertex } from "../
 import { fitPlane } from "../meshfit/fits";
 import { basis, type Primitive } from "../primitive";
 import { type Boundaries, OPEN } from "./boundary";
-import { type EdgeCurve, edgeCurve } from "./curves";
+import { conicMiss, type EdgeCurve, edgeCurve } from "./curves";
 import { conicPoles, polylinePoles, type SplinePoles } from "./edgePoles";
 import { type Cut, radialOf, type SeamFrame } from "./seams";
 
@@ -33,6 +33,8 @@ export interface FaceInput {
     readonly bounds: Boundaries;
     /** The distance tolerance, mm. */
     readonly tol: number;
+    /** The mesh's own chord deflection (`chordDeflection`), mm. */
+    readonly sag: number;
 }
 
 /** Builds and keeps the edges and faces across the rounds of a build. */
@@ -45,7 +47,10 @@ export class FaceBuilder {
 
     constructor(readonly input: FaceInput) {}
 
-    /** Whether region `r` is built as a face on its surface (`exact`) rather than as its triangles. */
+    /**
+     * The cache key of edge `e`: its curve (`c`) where the regions on both sides stand as faces on
+     * their surfaces (`exact`), else the mesh's own sides (`s`).
+     */
     edgeKey(e: number, exact: readonly boolean[]): string {
         const [a, b] = this.input.bounds.edges[e].faces;
         const both = a !== OPEN && b !== OPEN && exact[a] && exact[b];
@@ -87,6 +92,11 @@ export class FaceBuilder {
             const edge = this.input.bounds.edges[e];
             const [a, b] = edge.faces.map((f) => this.input.regions[f].surface);
             curve = edgeCurve(a, b, pts, edge.closed, this.input.tol);
+            // AN ARC THE MESH'S CHORDS DO NOT SHOW IS NO ARC: a chamfer's edge on a cylinder known by
+            // its two ends alone took an ellipse bulging 0.25 mm off its 3.3 mm chord, where the mesh
+            // sags by hundredths — the face took twice its triangles and the solid came out wrong
+            if (!chordsHold(curve, pts, edge.closed, 3 * this.input.sag + 10 * this.input.tol))
+                curve = { kind: "points" };
             this.curves.set(e, curve);
         }
         return curve;
@@ -219,32 +229,44 @@ export class FaceBuilder {
     face(r: number, exact: readonly boolean[]): IFace | undefined {
         const source = this.sourceFace(r);
         if (source === undefined) return undefined;
-        const wires: { wire: IWire; length: number }[] = [];
+        const wires: { wire: IWire; size: number }[] = [];
+        const surface = this.input.regions[r].surface;
         for (const loop of this.input.bounds.loops[r]) {
             const edges: IEdge[] = [];
-            let length = 0;
             for (const [e, forward] of loop) {
                 const shapes = this.edgeShapes(e, exact);
                 if (shapes === undefined) return undefined;
                 edges.push(...(forward ? shapes : [...shapes].reverse()));
-                length += this.input.bounds.edges[e].verts.length;
             }
             const wire = shapeFactory.wire(edges);
             if (!wire.isOk) return undefined;
-            wires.push({ wire: wire.value, length });
+            wires.push({ wire: wire.value, size: loopSize(this.loopPoints(loop), surface) });
         }
         // a region with no border at all is its whole surface: a torus, a ball
         if (wires.length === 0) {
             const kind = this.input.regions[r].surface?.kind;
             return kind === "torus" || kind === "sphere" ? (source.clone() as IFace) : undefined;
         }
-        // the longest loop first: the kernel takes the first wire for the outer one
-        wires.sort((a, b) => b.length - a.length);
+        // the outer loop first — the kernel takes the first wire for it: on a plane the loop round
+        // the most area, on a curved face the longest. (Counted in vertices, a hole drawn in 64 of
+        // them beat a plate's outline of four, and the plate's face came out 1.4 to 1.9 times its own.)
+        wires.sort((a, b) => b.size - a.size);
         const made = shapeFactory.faceFromSurface(
             wires.map((w) => w.wire),
             source,
         );
         return made.isOk && !made.value.isNull() ? made.value : undefined;
+    }
+
+    /** A loop's mesh vertices in the order it walks them. */
+    private loopPoints(loop: readonly [number, boolean][]): Vec3[] {
+        const { bounds, mesh } = this.input;
+        const out: Vec3[] = [];
+        for (const [e, forward] of loop) {
+            const verts = forward ? bounds.edges[e].verts : [...bounds.edges[e].verts].reverse();
+            for (const v of verts) out.push(vertex(mesh, v));
+        }
+        return out;
     }
 
     /** Triangle `t` as a flat face on the shared edges of its sides. */
@@ -264,11 +286,41 @@ export class FaceBuilder {
     }
 
     dispose(): void {
-        for (const list of this.built.values()) for (const e of list) e.dispose();
+        // a side's edges are kept under the side and under every edge running along it: each once
+        const edges = new Set<IEdge>();
+        for (const list of this.built.values()) for (const e of list) edges.add(e);
+        for (const e of edges) e.dispose();
         for (const f of this.sources.values()) f?.dispose();
         this.built.clear();
         this.sources.clear();
     }
+}
+
+/** Whether every chord between the edge's points stays within `reach` of the circle or ellipse at its middle. */
+function chordsHold(curve: EdgeCurve, pts: readonly Vec3[], closed: boolean, reach: number): boolean {
+    if (curve.kind !== "circle" && curve.kind !== "ellipse") return true;
+    const n = closed ? pts.length : pts.length - 1;
+    for (let i = 0; i < n; i++) {
+        const [a, b] = [pts[i], pts[(i + 1) % pts.length]];
+        const middle: Vec3 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
+        if (conicMiss(curve, middle) > reach) return false;
+    }
+    return true;
+}
+
+/** How big a loop is, to tell the outer one: the area it bounds on a plane, else its length. */
+function loopSize(pts: readonly Vec3[], surface: Primitive | undefined): number {
+    if (surface?.kind === "plane") {
+        const sum = [0, 0, 0];
+        for (let i = 0; i < pts.length; i++) {
+            const c = cross(pts[i], pts[(i + 1) % pts.length]);
+            for (let k = 0; k < 3; k++) sum[k] += c[k];
+        }
+        return Math.abs(dot(sum as unknown as Vec3, surface.normal)) / 2;
+    }
+    let length = 0;
+    for (let i = 0; i < pts.length; i++) length += Math.hypot(...sub(pts[(i + 1) % pts.length], pts[i]));
+    return length;
 }
 
 const sideKey = (a: number, b: number) => (a < b ? `${a}-${b}` : `${b}-${a}`);
