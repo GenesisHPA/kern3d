@@ -36,6 +36,8 @@ const SIMPLER_WINS = 1.5;
 const CRUMB = 6;
 /** How many triangles a plane may have and still be a tile of a free form. */
 const TILE_UP_TO = 40;
+/** How many typical triangles' area a plane may cover and still be a tile of a free form. */
+const SMALL_PLANE = 20;
 /** How few tiles make a free form. */
 const TILES_FROM = 6;
 /** How many ways of bending the tiles of a free form show at the least. */
@@ -107,7 +109,7 @@ function bestFrom(
         let widest: typeof best;
         for (const s of g.guesses(seed, kind, owner)) {
             const grown = g.grow(seed, s, kind, owner);
-            if (grown === undefined) continue;
+            if (grown === undefined || !shown(g, grown.tris, kind)) continue;
             const covered = grown.tris.reduce((a, t) => a + g.area(t), 0);
             if (widest === undefined || covered > widest.covered * (1 + 1e-9))
                 widest = { covered, tris: grown.tris, surface: grown.surface };
@@ -118,6 +120,19 @@ function bestFrom(
             best = widest;
     }
     return best;
+}
+
+/** How many numbers pin each kind of surface down. */
+const PARAMETERS: Record<Kind, number> = { plane: 3, cylinder: 5, cone: 6, sphere: 4, torus: 7 };
+
+/**
+ * Whether the corners of a grown region show its surface: more of them than the numbers the
+ * surface has. Any four corners lie on some cylinder, any five on some cone: a pair of triangles of
+ * an organic patch "fitted" a cylinder exactly, covered more than the seed's plane alone, and a
+ * 4 700-triangle part came apart into 480 such "cylinders" of two to five triangles.
+ */
+function shown(g: Grower, tris: readonly number[], kind: Kind): boolean {
+    return kind === "plane" || g.cornersOf(tris).length > PARAMETERS[kind];
 }
 
 /** Regions of triangles that share sides with region `r`'s, across edges that are not sharp. */
@@ -317,14 +332,24 @@ function root(up: number[], x: number): number {
  * is — a loft, a styled cover — splits into tiles each within the tolerance of a surface of its own
  * (a loft through three squares: 178 regions for its six faces). The tiles — curved regions and
  * small planes joined across edges that are not sharp — become one free form where they are many,
- * bend at least three ways (a radius over 1.25 times another's), all face one side, and no single
- * surface takes them whole. A rounded bar stays itself: its roundings and corner spheres bend alike.
+ * bend at least three ways (a radius over 1.25 times another's) or are mostly single facets no
+ * surface took, all face one side, and no single surface takes them whole. A rounded bar stays itself: its roundings and corner spheres bend alike.
  */
 function freeForm(g: Grower, out: Region[], owner: Int32Array): void {
+    // A PLANE IS A TILE WHERE IT IS SMALL: few triangles, and little area against the mesh's typical
+    // triangle — a real face of two big triangles, tangent to a rounding, put the whole smooth wall
+    // round it out of the reckoning (its triangles faced every way)
+    const areas = Array.from({ length: g.count }, (_, t) => g.area(t)).sort((a, b) => a - b);
+    const typical = areas[Math.floor(areas.length / 2)] ?? 0;
+    const areaOf = (r: Region) => r.tris.reduce((a, t) => a + g.area(t), 0);
     const tile = (r: Region) =>
         r.surface !== undefined &&
         r.tris.length > 0 &&
-        (r.surface.kind === "plane" ? r.tris.length <= TILE_UP_TO : r.surface.kind !== "free");
+        (r.surface.kind === "plane"
+            ? r.tris.length <= TILE_UP_TO && areaOf(r) <= SMALL_PLANE * typical
+            : r.surface.kind !== "free");
+    // a plane of one or two triangles amid a smooth wall is a facet no surface took
+    const facet = (r: Region) => r.surface?.kind === "plane" && r.tris.length <= 2;
     const up = out.map((_, i) => i);
     out.forEach((r, i) => {
         if (!tile(r)) return;
@@ -339,9 +364,10 @@ function freeForm(g: Grower, out: Region[], owner: Int32Array): void {
         else list.push(i);
     });
     for (const members of groups.values()) {
-        if (members.length < TILES_FROM || bendWays(members.map((r) => out[r].surface!)) < BENDS_FROM)
-            continue;
+        if (members.length < TILES_FROM) continue;
         const tris = members.flatMap((r) => out[r].tris);
+        const facets = members.filter((r) => facet(out[r])).reduce((a, r) => a + out[r].tris.length, 0);
+        if (bendWays(members.map((r) => out[r].surface!)) < BENDS_FROM && 2 * facets < tris.length) continue;
         const sum = [0, 0, 0];
         for (const t of tris) {
             const n = g.normal(t);
