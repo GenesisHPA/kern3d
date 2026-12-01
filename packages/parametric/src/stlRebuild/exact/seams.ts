@@ -120,7 +120,7 @@ function crossing(
     const a = vertex(mesh, edge.verts[seg]);
     const b = vertex(mesh, edge.verts[(seg + 1) % edge.verts.length]);
     const [fa, fb] = [angle(a), angle(b)];
-    if (fa === 0) return { seg, t: 0, point: a, angle };
+    if (fa === 0) return atVertex(edge, seg, a, angle);
     if (Math.sign(fa) === Math.sign(fb) || fb === 0 || Math.abs(fa - fb) > Math.PI) return undefined;
     let [lo, hi] = [0, 1];
     for (let i = 0; i < 60; i++) {
@@ -130,7 +130,26 @@ function crossing(
         else hi = mid;
     }
     const t = (lo + hi) / 2;
+    // A SEAM THROUGH A VERTEX CUTS NOTHING: within the kernel's confusion of one it is that vertex — a
+    // cut 1e-13 mm short of a rim's corner made a piece no edge can be built on, and the band no face
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    if (t * length <= CONFUSION) return atVertex(edge, seg, a, angle);
+    if ((1 - t) * length <= CONFUSION) return atVertex(edge, seg + 1, b, angle);
     return { seg, t, point: lerp(a, b, t), angle };
+}
+
+/** OCCT's `Precision::Confusion`: points closer than this are one. */
+const CONFUSION = 1e-7;
+
+/** A cut at vertex `seg` of the edge; none at an open edge's ends — they are corners already. */
+function atVertex(
+    edge: { closed: boolean; verts: readonly number[] },
+    seg: number,
+    at: Vec3,
+    angle: (p: Vec3) => number,
+): Cut | undefined {
+    if (!edge.closed && (seg <= 0 || seg >= edge.verts.length - 1)) return undefined;
+    return { seg: seg % edge.verts.length, t: 0, point: at, angle };
 }
 
 function lerp(a: Vec3, b: Vec3, t: number): Vec3 {
