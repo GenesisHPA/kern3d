@@ -234,11 +234,18 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
             if (span <= EDGE_MAX && narrow && (chamfer || round)) {
                 // a round is broken as a 45° chamfer as wide as it is tall
                 const width = chamfer ? span / Math.tan((slopeDeg * Math.PI) / 180) : span;
-                edgeFaces.push({ zTop: zHi, width, angle: chamfer ? Math.round(slopeDeg) : 45, tris });
+                edgeFaces.push({
+                    zTop: zHi,
+                    width,
+                    angle: chamfer ? Math.round(slopeDeg) : 45,
+                    tris: faceUp,
+                });
             } else {
                 // a curved (or sloped) face of its own: 3D work, just there
                 other++;
-                curvedTris.push(...tris);
+                // only its triangles looking up: one looking down runs the other way round in plan,
+                // and in the union it cancelled the one above it (holes in the curved area)
+                curvedTris.push(...faceUp);
                 curvedArea += len;
                 gentleArea += faceGentle;
                 curvedLo = Math.min(curvedLo, zLo);
