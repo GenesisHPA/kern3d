@@ -71,6 +71,14 @@ export function setExactDebug(log: ((line: string) => void) | undefined): void {
  * triangles by their chords' sag alone.
  */
 const AREA_RATIO: readonly [number, number] = [0.9, 1.1];
+/**
+ * At most this many faces — regions on surfaces and triangles of the rest — go into a body: each is
+ * a face of the kernel's, and a solid of a hundred thousand traps the kernel when it is meshed for
+ * the screen (an STL import keeps a mesh past 100 000 triangles for that). A noisy scan read at a
+ * CAD mesh's tolerance falls apart into a face per triangle or two: the tolerance is the cure.
+ */
+export const MAX_FACES = 20_000;
+
 /** Rounds of taking faces back; rounds of closing the shell. */
 const FACE_ROUNDS = 6;
 const CLOSE_ROUNDS = 3;
@@ -92,6 +100,31 @@ export async function exactSurfaceBody(
     });
     await progress.report(0.4, "exact.stage.faces");
     progress.throwIfCancelled();
+    const faces = regions.reduce(
+        (n, r) => n + (r.surface === undefined || r.surface.kind === "free" ? r.tris.length : 1),
+        0,
+    );
+    if (faces > MAX_FACES) {
+        const share = regions.reduce(
+            (a, r) =>
+                a +
+                (r.tris.length >= 8 && r.surface !== undefined && r.surface.kind !== "free"
+                    ? r.tris.reduce((s, t) => s + mesh.areas[t], 0)
+                    : 0),
+            0,
+        );
+        const total = mesh.areas.reduce((a, b) => a + b, 0);
+        return {
+            regions: regions.length,
+            exactFaces: 0,
+            meshTriangles: faces,
+            exactShare: share / Math.max(total, 1e-300),
+            closed: false,
+            byKind: {},
+            ms: Date.now() - started,
+            error: "too many faces",
+        };
+    }
     const bounds = boundaries(mesh, fm.neighbours, regionOf, regions.length);
     const build = new BodyBuild(mesh, regions, regionOf, bounds, tol.distance);
     try {

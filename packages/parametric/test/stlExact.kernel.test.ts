@@ -171,6 +171,52 @@ describe("exact-surface body", () => {
     });
 });
 
+describe("exact-surface body of a scan", () => {
+    /** A ball of radius 20 in about 25 000 triangles, every vertex moved up to `noise` along its radius. */
+    function noisyBall(noise: number): number[] {
+        let seed = 7;
+        const random = () => {
+            seed = (seed * 16807) % 2147483647;
+            return seed / 2147483647;
+        };
+        const [rings, around] = [100, 128];
+        const at: number[][][] = [];
+        for (let i = 0; i <= rings; i++) {
+            const phi = (Math.PI * i) / rings;
+            const row: number[][] = [];
+            for (let j = 0; j < around; j++) {
+                const theta = (2 * Math.PI * j) / around;
+                const r = 20 + (i === 0 || i === rings ? 0 : (random() - 0.5) * 2 * noise);
+                row.push([
+                    r * Math.sin(phi) * Math.cos(theta),
+                    r * Math.sin(phi) * Math.sin(theta),
+                    r * Math.cos(phi),
+                ]);
+            }
+            at.push(row);
+        }
+        const soup: number[] = [];
+        for (let i = 0; i < rings; i++)
+            for (let j = 0; j < around; j++) {
+                const k = (j + 1) % around;
+                if (i > 0) soup.push(...at[i][j], ...at[i + 1][j], ...at[i][k]);
+                if (i < rings - 1) soup.push(...at[i][k], ...at[i + 1][j], ...at[i + 1][k]);
+            }
+        return soup;
+    }
+
+    test("read at a CAD mesh's tolerance it falls apart and is refused; at a scan's it is one sphere", async () => {
+        const soup = noisyBall(0.02);
+        const strict = await exactSurfaceBody(soup);
+        expect(strict.error).toBe("too many faces");
+        expect(strict.shape).toBeUndefined();
+        const loose = await exactSurfaceBody(soup, { factor: 100 });
+        expect(loose.error).toBeUndefined();
+        expect(loose.closed).toBe(true);
+        expect(loose.byKind["sphere"]).toBeGreaterThan(0.99);
+    }, 120_000);
+});
+
 /** KERN3D_EXACT_CORPUS=<dir>: every STL under it built as an exact-surface body, one line each to KERN3D_EXACT_LOG. */
 const corpus = process.env["KERN3D_EXACT_CORPUS"];
 describe.skipIf(corpus === undefined)("STL exact corpus", () => {

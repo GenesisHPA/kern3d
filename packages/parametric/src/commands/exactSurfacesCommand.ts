@@ -117,7 +117,13 @@ export async function buildExactBodies(
                     progress: partProgress(progress, index, nodes.length),
                 });
                 if (report.shape === undefined) {
-                    PubSub.default.pub("showToast", "toast.exactSurfaces.failed");
+                    if (report.error === "too many faces")
+                        PubSub.default.pub(
+                            "showToast",
+                            "toast.exactSurfaces.tooManyFaces{0}",
+                            report.meshTriangles.toLocaleString("ru-RU"),
+                        );
+                    else PubSub.default.pub("showToast", "toast.exactSurfaces.failed");
                     continue;
                 }
                 const made = new EditableShapeNode({

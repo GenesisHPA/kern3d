@@ -314,6 +314,8 @@ export default {
         "toast.exactSurfaces.open{0}{1}":
             "The shell did not close: {0} % of the surface on exact faces, {1} triangles. A surface, not a solid — try another tolerance",
         "toast.exactSurfaces.failed": "Could not build an exact-surface body",
+        "toast.exactSurfaces.tooManyFaces{0}":
+            "The mesh falls apart into {0} faces — too many for a body. Try a larger tolerance (10–100 for a scan) or Prepare Scan first",
         "toast.rebuildFromMesh.offerExact{0}":
             "The features rebuild the surface poorly: {0} % of it is off. Build an exact-surface body instead (Exact Surfaces)?",
         "toast.rebuildFromMesh{0}{1}":

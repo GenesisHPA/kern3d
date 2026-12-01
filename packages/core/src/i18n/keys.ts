@@ -295,6 +295,7 @@ export const I18N_KEYS = [
     "toast.exactSurfaces{0}{1}{2}",
     "toast.exactSurfaces.open{0}{1}",
     "toast.exactSurfaces.failed",
+    "toast.exactSurfaces.tooManyFaces{0}",
     "progress.cancelling",
     "import.stage.read{0}{1}{2}",
     "import.stage.convert{0}{1}{2}",
