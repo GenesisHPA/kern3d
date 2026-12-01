@@ -162,6 +162,8 @@ class BodyBuild {
     private dirty: Set<number>;
     private readonly builder: FaceBuilder;
     private readonly area: number[];
+    /** The mesh's own chord deflection, mm. */
+    private readonly sag: number;
 
     constructor(
         readonly mesh: TriMesh,
@@ -173,12 +175,13 @@ class BodyBuild {
         this.exact = regions.map((r) => r.surface !== undefined && r.surface.kind !== "free");
         this.faces = regions.map(() => undefined);
         this.dirty = new Set(regions.map((_, i) => i).filter((i) => this.exact[i]));
+        this.sag = chordDeflection(prepareMesh(mesh));
         this.builder = new FaceBuilder({
             mesh,
             regions,
             bounds,
             tol,
-            sag: chordDeflection(prepareMesh(mesh)),
+            sag: this.sag,
         });
         // the borders cut where the seams of the faces round their axes will run (`seams.ts`)
         const frames = regions.map((_, r) => (this.exact[r] ? this.builder.seamFrame(r) : undefined));
@@ -307,6 +310,14 @@ class BodyBuild {
             if (!shell.isOk)
                 return { closed: false, valid: false, free: [], refused: [], report: this.report(false) };
             sewn = shell.value.shellSewing(Math.max(this.tol, 1e-6));
+            // AND LAST AT THE MESH'S OWN SAG: an edge the mending laid again from its curve on the
+            // surface stands off its twin by a chord's sag (0.1 mm on a coarse idler, nine sides
+            // unmet); taken only where it closes the shell
+            if (!shellsOf(sewn).every((s) => s.isClosed())) {
+                const wide = shell.value.shellSewing(Math.max(3 * this.sag, 10 * this.tol));
+                if (shellsOf(wide).every((s) => s.isClosed())) sewn = wide;
+                else wide.dispose();
+            }
         }
         const shells = shellsOf(sewn);
         if (shells.length > 0 && shells.every((s) => s.isClosed())) {
@@ -338,7 +349,8 @@ class BodyBuild {
         const back = new Set<number>();
         // a side is unmet where two regions' faces should meet: by a border; a seam the kernel
         // laid across a face round its axis runs inside one region, far from any
-        const near = borderFinder(this.mesh, this.bounds, Math.max(20 * this.tol, this.mesh.size * 2e-3));
+        const reach = Math.max(20 * this.tol, 3 * this.sag, this.mesh.size * 2e-3);
+        const near = borderFinder(this.mesh, this.bounds, reach);
         for (const q of free) {
             for (const r of near(q)) if (r !== OPEN && this.exact[r]) back.add(r);
         }
