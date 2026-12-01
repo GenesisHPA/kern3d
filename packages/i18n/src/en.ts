@@ -300,6 +300,22 @@ export default {
         "command.modify.makeEditable": "Make Editable",
         "command.modify.recoverCylinders": "Recover Cylinders",
         "command.modify.rebuildFromMesh": "Rebuild as Features",
+        "command.modify.exactSurfaces": "Exact Surfaces",
+        "exact.stage.regions": "Finding the mesh's surfaces",
+        "exact.stage.faces": "Faces on exact surfaces",
+        "exact.stage.sew": "Sewing the faces into a body",
+        "exact.dialog.info{0}":
+            "Triangles: {0}. The body is built of faces on planes, cylinders, cones, spheres and tori; what is not recognised stays as triangles.",
+        "exact.dialog.factor": "Tolerance (factor)",
+        "exact.dialog.hint": "1 — a mesh exported from CAD; 10–100 — a scan or a coarse mesh",
+        "exact.name{0}": "{0} — exact surfaces",
+        "toast.exactSurfaces{0}{1}{2}":
+            "Exact-surface body: {0} % of the surface on exact faces ({1} faces), {2} triangles left; the original is hidden",
+        "toast.exactSurfaces.open{0}{1}":
+            "The shell did not close: {0} % of the surface on exact faces, {1} triangles. A surface, not a solid — try another tolerance",
+        "toast.exactSurfaces.failed": "Could not build an exact-surface body",
+        "toast.rebuildFromMesh.offerExact{0}":
+            "The features rebuild the surface poorly: {0} % of it is off. Build an exact-surface body instead (Exact Surfaces)?",
         "toast.rebuildFromMesh{0}{1}":
             "Bodies rebuilt: {0}, off the original by up to {1} %; the original is hidden",
         "import.stage.read{0}{1}{2}": "File {0} of {1}: reading {2}",
