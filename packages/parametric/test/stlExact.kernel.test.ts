@@ -1,13 +1,14 @@
 // Part of the Kern3D project (based on Chili3D), under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
-import { readFileSync } from "node:fs";
+import { appendFileSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { type IEdge, type IFace, type IShape, Matrix4, Plane, ShapeTypes, XYZ } from "@chili3d/core";
 import { initWasm, OccShapeConverter, ShapeFactory } from "@chili3d/wasm";
 import { exactSurfaceBody } from "../src/stlRebuild/exact/exactBody";
 import { surfaceFace } from "../src/stlRebuild/exact/faces";
+import { meshVolume, weldTriangles } from "../src/stlRebuild/mesh";
 import { trianglesOf } from "../src/stlRebuild/verify";
 import { type P2, revolveClosed, revolveOpen, roundedBar, slantedCylinder } from "./_stlShapes";
 
@@ -169,3 +170,66 @@ describe("exact-surface body", () => {
         expect(kinds["Plane"]).toBe(7);
     });
 });
+
+/** KERN3D_EXACT_CORPUS=<dir>: every STL under it built as an exact-surface body, one line each to KERN3D_EXACT_LOG. */
+const corpus = process.env["KERN3D_EXACT_CORPUS"];
+describe.skipIf(corpus === undefined)("STL exact corpus", () => {
+    const files: string[] = [];
+    const walk = (dir: string) => {
+        for (const entry of readdirSync(dir)) {
+            const full = path.join(dir, entry);
+            if (statSync(full).isDirectory()) walk(full);
+            else if (entry.toLowerCase().endsWith(".stl")) files.push(full);
+        }
+    };
+    if (corpus !== undefined) walk(corpus);
+    const log = (line: string) => {
+        console.log(line);
+        const file = process.env["KERN3D_EXACT_LOG"];
+        if (file)
+            appendFileSync(
+                file,
+                `${line}
+`,
+            );
+    };
+    test.each(files)("%s", async (file) => {
+        const soup = readStl(file);
+        const started = Date.now();
+        const factor = Number(process.env["KERN3D_EXACT_FACTOR"] ?? "1");
+        const report = await exactSurfaceBody(soup, { factor });
+        const seconds = ((Date.now() - started) / 1000).toFixed(1);
+        const mesh = weldTriangles(soup);
+        const volume = Math.abs(meshVolume(mesh));
+        const shape = report.shape;
+        const valid = shape?.checkShape() ?? false;
+        const off = report.closed && shape !== undefined ? Math.abs(shape.volume() / volume - 1) : Number.NaN;
+        const kinds = Object.entries(report.byKind)
+            .map(([k, v]) => `${k} ${(v * 100).toFixed(1)}%`)
+            .join(", ");
+        log(
+            `EXACT ${path.basename(file)}: ${mesh.areas.length} tris, ${report.regions} regions, exact ${(report.exactShare * 100).toFixed(1)}% ` +
+                `(${report.exactFaces} faces: ${kinds}), mesh tris ${report.meshTriangles}, closed ${report.closed}, valid ${valid}, ` +
+                `volume off ${(off * 100).toFixed(3)}%, ${seconds} s`,
+        );
+        shape?.dispose();
+    }, 900_000);
+});
+
+/** A binary or text STL's triangles. */
+function readStl(file: string): Float64Array {
+    const buf = readFileSync(file);
+    const n = buf.length >= 84 ? buf.readUInt32LE(80) : 0;
+    if (84 + n * 50 === buf.length) {
+        const out = new Float64Array(n * 9);
+        for (let i = 0; i < n; i++)
+            for (let k = 0; k < 9; k++) out[9 * i + k] = buf.readFloatLE(84 + 50 * i + 12 + 4 * k);
+        return out;
+    }
+    const numbers = [...buf.toString("latin1").matchAll(/vertex\s+(\S+)\s+(\S+)\s+(\S+)/g)].flatMap((m) => [
+        +m[1],
+        +m[2],
+        +m[3],
+    ]);
+    return Float64Array.from(numbers);
+}
