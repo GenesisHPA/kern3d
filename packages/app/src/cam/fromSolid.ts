@@ -28,6 +28,8 @@ export interface SolidLevel {
     z: number;
     /** Everything at that height or lower (the part's outline, holes as islands-to-cut). */
     region: Pt[][];
+    /** Where the part is higher than this level (seen from above): never to be cut at it. */
+    blocked: Pt[][];
 }
 
 export interface SolidReading {
@@ -306,7 +308,8 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
     // from the bottom up: each level is its own floors and everything lower
     for (const z of [...zs].reverse()) {
         below = union(below, regionOf.get(z)!);
-        if (z < top - 0.005 && z > min[2] + 0.005) levels.unshift({ z, region: tidy(below) });
+        if (z < top - 0.005 && z > min[2] + 0.005)
+            levels.unshift({ z, region: tidy(below), blocked: topOf.above(z + 0.05) });
     }
     // the broken edges, by height and slope: their band seen from above; the sharp edge is the
     // band's side away from the level's floor (the floor's side is where the break starts)
@@ -666,6 +669,9 @@ export function jobFromSolid(
         if (!tool) return;
         // an open step: let it out past the part's edge, so the tool runs off the side
         area = union(area, difference(offsetRegion(area, tool.diameter * 1.2), r.outline));
+        // and never where the part stands higher than the level (whatever the outline missed):
+        // that is an island the cutter keeps its radius off
+        area = difference(area, level.blocked);
         if (!millFor(area)) notes.push("tooSmall");
         const rings = move(area);
         const start = above > 0 ? above : undefined;
@@ -973,7 +979,7 @@ function topMap(
     idx: ArrayLike<number>,
     min: [number, number, number],
     max: [number, number, number],
-): { at(x: number, y: number): number } {
+): { at(x: number, y: number): number; above(h: number): Pt[][] } {
     const w = max[0] - min[0];
     const h = max[1] - min[1];
     const cell = Math.max(0.2, Math.sqrt((w * h) / 400_000));
@@ -1021,6 +1027,32 @@ function topMap(
         }
     }
     return {
+        /** The cells higher than `h`, as a region (a little over their outline). */
+        above(h: number): Pt[][] {
+            const rects: Pt[][] = [];
+            for (let r = 0; r < rows; r++) {
+                let c = 0;
+                while (c < cols) {
+                    if (!(z[r * cols + c] > h)) {
+                        c++;
+                        continue;
+                    }
+                    const c0 = c;
+                    while (c < cols && z[r * cols + c] > h) c++;
+                    const x0 = min[0] + (c0 - 0.5) * cell;
+                    const x1 = min[0] + (c - 0.5) * cell;
+                    const y0 = min[1] + (r - 0.5) * cell;
+                    const y1 = y0 + cell;
+                    rects.push([
+                        { x: x0, y: y0 },
+                        { x: x1, y: y0 },
+                        { x: x1, y: y1 },
+                        { x: x0, y: y1 },
+                    ]);
+                }
+            }
+            return rects.length > 0 ? offsetRegion(union(rects), cell * 0.5) : [];
+        },
         at(x: number, y: number) {
             // the highest of the cells round the point (a face's own edge stays itself)
             const fc = (x - min[0]) / cell;
