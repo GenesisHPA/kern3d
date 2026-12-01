@@ -120,10 +120,13 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
     // the part's top seen from above (every face, the highest wins): a face lower than the top
     // over it is covered — a shelf under an overhang is no level to mill down to from above
     const topOf = topMap(p, idx, min, max);
+    // covered: over most of it (its middle and the three points halfway to its corners)
     const covered = (tri: Pt[], z: number) => {
         const cx = (tri[0].x + tri[1].x + tri[2].x) / 3;
         const cy = (tri[0].y + tri[1].y + tri[2].y) / 3;
-        return topOf.at(cx, cy) > z + 0.05;
+        let n = topOf.at(cx, cy) > z + 0.05 ? 1 : 0;
+        for (const q of tri) if (topOf.at((cx + q.x) / 2, (cy + q.y) / 2) > z + 0.05) n++;
+        return n >= 3;
     };
     // floors by their height (to 0.01 mm): their triangles seen from above
     const floors = new Map<number, Pt[][]>();
@@ -147,6 +150,14 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
         let slopeSum = 0;
         let slopeLo = 90;
         let faceGentle = 0;
+        // its triangles looking up (a face round a lying cylinder looks both up and down)
+        const faceUp: Pt[][] = [];
+        // the face seen from above: its area and its box (an edge is a narrow strip)
+        let planArea = 0;
+        let px0 = Infinity;
+        let py0 = Infinity;
+        let px1 = -Infinity;
+        let py1 = -Infinity;
         let slopeHi = 0;
         const tris: Pt[][] = [];
         for (let t = f.start; t + 2 < f.start + f.count; t += 3) {
@@ -180,6 +191,17 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
             const sl = Math.acos(Math.min(1, Math.abs(n3 / l)));
             slopeSum += sl * l;
             if (sl < Math.PI / 6) faceGentle += l;
+            if (n3 / l > 0.01)
+                faceUp.push([
+                    { x: p[a], y: p[a + 1] },
+                    { x: p[b], y: p[b + 1] },
+                    { x: p[c], y: p[c + 1] },
+                ]);
+            planArea += Math.abs(n3) / 2;
+            px0 = Math.min(px0, p[a], p[b], p[c]);
+            px1 = Math.max(px1, p[a], p[b], p[c]);
+            py0 = Math.min(py0, p[a + 1], p[b + 1], p[c + 1]);
+            py1 = Math.max(py1, p[a + 1], p[b + 1], p[c + 1]);
             slopeLo = Math.min(slopeLo, (sl * 180) / Math.PI);
             slopeHi = Math.max(slopeHi, (sl * 180) / Math.PI);
             tris.push([
@@ -203,7 +225,11 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
             // upright — both broken edges, up to 2 mm tall, done with an angled cutter
             const chamfer = slopeHi - slopeLo < 3 && slopeDeg >= 25 && slopeDeg <= 75;
             const round = slopeLo < 20 && slopeHi > 70;
-            if (span <= EDGE_MAX && (chamfer || round)) {
+            // narrow from above too: a strip along an edge, not a piece of a wide surface cut
+            // into short faces (a lying cylinder's faces are low but wide)
+            const along = Math.max(px1 - px0, py1 - py0, 1e-6);
+            const narrow = planArea / along <= 2.5;
+            if (span <= EDGE_MAX && narrow && (chamfer || round)) {
                 // a round is broken as a 45° chamfer as wide as it is tall
                 const width = chamfer ? span / Math.tan((slopeDeg * Math.PI) / 180) : span;
                 edgeFaces.push({ zTop: zHi, width, angle: chamfer ? Math.round(slopeDeg) : 45, tris });
@@ -216,6 +242,13 @@ export function readSolid(mesh: SolidMesh): SolidReading | undefined {
                 curvedLo = Math.min(curvedLo, zLo);
                 curvedHi = Math.max(curvedHi, zHi);
             }
+        } else if (!upright && faceUp.length > 0) {
+            // looking more down than up overall (a whole lying cylinder): its upper half is still
+            // a curved surface to machine from this side
+            other++;
+            curvedTris.push(...faceUp);
+            curvedLo = Math.min(curvedLo, zLo);
+            curvedHi = Math.max(curvedHi, zHi);
         } // facing down: the other side's
     }
     if (floors.size === 0 && seen.length === 0) return undefined;
@@ -692,6 +725,8 @@ export function jobFromSolid(
                         ...base,
                         name: `Уровень −${fmt(depth)}: углы фрезой ⌀${fmt(small.diameter)}`,
                         kind: "engrave",
+                        // by the part's surface: never below where the cutter meets the part
+                        onSurface: true,
                         toolId: small.id,
                         depth,
                         startDepth: start,
@@ -957,6 +992,16 @@ function topMap(
             cy = p[c + 1];
         const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
         if (Math.abs(det) < 1e-12) continue;
+        // an upright wall (nearly edge-on from above) is no cover: its thin shadow would put the
+        // wall's top over the floor beside it
+        const ux = bx - ax,
+            uy = by - ay,
+            uz = p[b + 2] - p[a + 2];
+        const vx = cx - ax,
+            vy = cy - ay,
+            vz = p[c + 2] - p[a + 2];
+        const nl3 = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+        if (nl3 > 0 && Math.abs(ux * vy - uy * vx) / nl3 < 0.05) continue;
         const c0 = Math.max(0, Math.ceil((Math.min(ax, bx, cx) - min[0]) / cell));
         const c1 = Math.min(cols - 1, Math.floor((Math.max(ax, bx, cx) - min[0]) / cell));
         const r0 = Math.max(0, Math.ceil((Math.min(ay, by, cy) - min[1]) / cell));

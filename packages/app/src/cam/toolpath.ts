@@ -539,42 +539,52 @@ export function operationMoves(
         // below where its shape meets the part (a wall beside, a level above) — the tip follows
         // the part's height field; where it cannot reach the edge's level it lifts over
         const tips = tipHeights(surface, tool, 0);
-        const target = -op.depth;
         const level = -(op.startDepth ?? 0);
-        const at = (x: number, y: number) => {
-            const c = Math.max(0, Math.min(surface.cols - 1, Math.round((x - surface.minX) / surface.cell)));
-            const r = Math.max(0, Math.min(surface.rows - 1, Math.round((y - surface.minY) / surface.cell)));
-            return Math.max(target, tips[r * surface.cols + c]);
+        // one pass at the depth asked (an edge), or level by level down to it (a corner)
+        const steps =
+            c.stepDown < op.depth - (op.startDepth ?? 0) - 1e-6
+                ? levelsFrom(op.startDepth ?? 0, op.depth, c.stepDown)
+                : [-op.depth];
+        const tipAt = (x: number, y: number) => {
+            const cc = Math.max(0, Math.min(surface.cols - 1, Math.round((x - surface.minX) / surface.cell)));
+            const rr = Math.max(0, Math.min(surface.rows - 1, Math.round((y - surface.minY) / surface.cell)));
+            return tips[rr * surface.cols + cc];
         };
-        for (const line of op.rings) {
-            const pts: { x: number; y: number; z: number }[] = [];
-            for (let i = 1; i < line.length; i++) {
-                const a = line[i - 1];
-                const b = line[i];
-                const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / surface.cell));
-                for (let k = i === 1 ? 0 : 1; k <= n; k++) {
-                    const x = a.x + ((b.x - a.x) * k) / n;
-                    const y = a.y + ((b.y - a.y) * k) / n;
-                    pts.push({ x, y, z: at(x, y) });
+        path.fastDown = steps.length > 1;
+        steps.forEach((target, si) => {
+            // what this level cuts: below the one before (the first: below the cleared level)
+            const above = si === 0 ? level : steps[si - 1];
+            for (const line of op.rings) {
+                const pts: { x: number; y: number; z: number }[] = [];
+                for (let i = 1; i < line.length; i++) {
+                    const a = line[i - 1];
+                    const b = line[i];
+                    const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / surface.cell));
+                    for (let k = i === 1 ? 0 : 1; k <= n; k++) {
+                        const x = a.x + ((b.x - a.x) * k) / n;
+                        const y = a.y + ((b.y - a.y) * k) / n;
+                        pts.push({ x, y, z: Math.max(target, tipAt(x, y)) });
+                    }
                 }
-            }
-            // runs where the cutter gets below the edge's level (it breaks the edge there)
-            let run: typeof pts = [];
-            const flush = () => {
-                if (run.length >= 2) {
-                    path.approach(run[0]);
-                    path.push("plunge", run[0].x, run[0].y, run[0].z);
-                    for (const q of run.slice(1)) path.push("feed", q.x, q.y, q.z);
-                    path.retract();
+                // runs where the cutter gets below the level before (it cuts there)
+                let run: typeof pts = [];
+                const flush = () => {
+                    if (run.length >= 2) {
+                        path.approach(run[0]);
+                        if (steps.length > 1) path.down(run[0].x, run[0].y, above);
+                        path.push("plunge", run[0].x, run[0].y, run[0].z);
+                        for (const q of run.slice(1)) path.push("feed", q.x, q.y, q.z);
+                        path.retract();
+                    }
+                    run = [];
+                };
+                for (const q of pts) {
+                    if (q.z < above - 0.01) run.push(q);
+                    else flush();
                 }
-                run = [];
-            };
-            for (const q of pts) {
-                if (q.z < level - 0.01) run.push(q);
-                else flush();
+                flush();
             }
-            flush();
-        }
+        });
         return path.moves;
     }
     if (op.kind === "engrave") {
