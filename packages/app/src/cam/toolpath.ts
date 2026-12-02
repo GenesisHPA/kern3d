@@ -440,7 +440,8 @@ export function operationMoves(
     const reach = Math.max((tool.diameter / 2) * 0.5, tool.diameter / 2 - 0.3);
     const stockOver = (area: Pt[][]) =>
         stock && area.length > 0 ? stock.highestIn(offsetRegion(area, reach)) : -Infinity;
-    const stockAlong = (ring: Pt[]) => (stock ? stock.highestAlong(ring, reach, true) : -Infinity);
+    const stockAlong = (ring: Pt[], within = reach) =>
+        stock ? stock.highestAlong(ring, within, true) : -Infinity;
     // where the material starts: a profile / pocket under a level already cleared
     const start =
         op.kind === "profile" || op.kind === "pocket" || (op.kind === "engrave" && !op.onSurface)
@@ -721,7 +722,8 @@ export function operationMoves(
         let areaClearing = clearing;
         let extra = 0;
         const top = stockOver(area);
-        if (top > first + (finish?.only ? 0.3 : 0.05)) {
+        // (a floor allowance of the level above, 0.2 mm, is the first pass's to take)
+        if (top > first + 0.3) {
             const floor = finish ? finish.floor : 0;
             const steps = levelsFrom(-top, op.depth - floor, finish?.only ? tool.stepDown : c.stepDown);
             areaFirst = top;
@@ -729,27 +731,58 @@ export function operationMoves(
             // finishing only: those are roughing, at the tool's own feed
             if (finish?.only) extra = steps.length;
         }
+        // levels taken from the stock really left: a ring with nothing over its level under the
+        // cutter (most of the area was cleared, only a strip of it was not) is not run in the air
+        const tops = new Map<Pt[], number>();
+        const air = (r: Pt[], level: number) => {
+            if (areaFirst === first) return false;
+            let t = tops.get(r);
+            if (t === undefined) {
+                t = stockAlong(r);
+                tops.set(r, t);
+            }
+            return t <= level + 0.05;
+        };
         areaClearing.forEach((level, i) => {
             // finishing only: the floor taken from where the roughing stopped
             const from = i === 0 ? areaFirst : areaClearing[i - 1];
             path.feedScale = i < extra ? Math.min(1, tool.feed / Math.max(1, c.feed)) : 1;
             if (slotFirst) {
                 const steps = levelsFrom(-from, -level, Math.max(0.05, tool.stepDown)).map((z) => z);
+                const scale = path.feedScale;
                 path.feedScale = Math.min(1, tool.feed / Math.max(1, c.feed));
                 for (const r of rounds[0])
-                    cutRing(path, oriented(r, op.climb), steps, { ramp: op.ramp, from });
-                path.feedScale = 1;
+                    if (!air(r, level)) cutRing(path, oriented(r, op.climb), steps, { ramp: op.ramp, from });
+                path.feedScale = scale;
             }
             for (const r of ordered)
-                cutRing(path, oriented(r, op.climb), [level], {
-                    ramp: op.ramp,
-                    from,
-                    stay: c.stepOver * 1.5,
-                });
+                if (!air(r, level))
+                    cutRing(path, oriented(r, op.climb), [level], {
+                        ramp: op.ramp,
+                        from,
+                        stay: c.stepOver * 1.5,
+                    });
         });
         path.feedScale = 1;
         at = path.last() ?? at;
     }
+    // the highest stock under the middle of the cutter along a ring, where it stands over
+    // `over` for at least a cutter's radius (2 mm at least) of the ring's length; −∞ if nowhere
+    const standing = (ring: Pt[], over: number) => {
+        if (!stock) return -Infinity;
+        let high = -Infinity;
+        let run = 0;
+        for (let i = 0; i < ring.length; i++) {
+            const a = ring[i];
+            const b = ring[(i + 1) % ring.length];
+            const t = stock.highestAlong([a, b], radius * 0.5);
+            if (t > over) {
+                run += Math.hypot(b.x - a.x, b.y - a.y);
+                high = Math.max(high, t);
+            }
+        }
+        return run >= Math.max(2, radius) ? high : -Infinity;
+    };
     // then the walls (and the islands' walls): light passes at full depth — a ring that meets
     // stock the roughing left standing (a place narrower than its cutter and allowances) cuts it
     // down first in the tool's own steps at its own feed, not in one pass at full depth
@@ -758,7 +791,10 @@ export function operationMoves(
             for (const r of offsetRegion(base, -(radius + left))) {
                 const ring = oriented(r, op.climb);
                 // (only after a roughing of its own before: the stock known is as it left it)
-                const top = finish.only ? stockAlong(ring) : -Infinity;
+                // — under the cutter's middle, along a stretch of it: the corners its roughing
+                // rounded off by its allowance stand at the edge of the cutter, a crumb in a
+                // notch of the outline under a few tenths of it — finishing's to take
+                const top = finish.only ? standing(ring, -op.depth + finish.floor + 0.25) : -Infinity;
                 if (top > -op.depth + finish.floor + 0.25) {
                     path.feedScale = Math.min(1, tool.feed / Math.max(1, c.feed));
                     cutRing(path, ring, levelsFrom(-top, op.depth, tool.stepDown), {
