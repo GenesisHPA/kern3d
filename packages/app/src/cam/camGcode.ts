@@ -5,6 +5,7 @@ import { fitArcs } from "./arcFit";
 import { withoutSpindle } from "./camRun";
 import { type CamTool, isKnife } from "./camTools";
 import { knifeCanDo } from "./dragKnife";
+import { guardRapids, type StockBox, StockMap } from "./stockMap";
 import type { HeightField } from "./surface3d";
 import { type CamOperation, cutData, type Heights, type MillMove, operationMoves } from "./toolpath";
 
@@ -78,6 +79,11 @@ export interface MillProgram {
     /** The job cuts with a drag knife: nothing in it starts the spindle, coolant or air. */
     knife: boolean;
     bounds: { minX: number; minY: number; minZ: number; maxX: number; maxY: number };
+    /**
+     * Rapids an operation planned through material (its idea of the stock left before it was
+     * wrong) that were made safe — lifted over it, or down at the plunge feed into it.
+     */
+    madeSafe: number;
 }
 
 export type SkipReason = "noTool" | "noGeometry" | "knifeOp" | "knifeJob";
@@ -102,6 +108,11 @@ export function millProgram(
     m: MillMachine,
     /** The part's surface for 3D operations (from the body the job was read from). */
     surface?: HeightField,
+    /**
+     * The stock: every rapid is checked against the material the moves before it have left
+     * (undefined — the surface's box if there is one, else no check).
+     */
+    stock?: StockBox,
 ): MillProgram {
     const post = POSTS[m.post] ?? POSTS.grbl;
     const knife = isKnifeJob(ops, tools);
@@ -119,6 +130,19 @@ export function millProgram(
     let tool: CamTool | undefined;
     let pos = { x: 0, y: 0, z: m.heights.safeZ };
     const b = { minX: Infinity, minY: Infinity, minZ: 0, maxX: -Infinity, maxY: -Infinity };
+    // the material as the program leaves it, move by move: no rapid goes through it
+    const box: StockBox | undefined =
+        stock ??
+        (surface && {
+            minX: surface.minX,
+            minY: surface.minY,
+            width: (surface.cols - 1) * surface.cell,
+            height: (surface.rows - 1) * surface.cell,
+            top: surface.top,
+            bottom: surface.bottom,
+        });
+    const map = !knife && box ? new StockMap(box) : undefined;
+    let madeSafe = 0;
     for (const op of ops) {
         if (op.hidden === true) continue;
         const t = tools.find((x) => x.id === op.toolId);
@@ -134,12 +158,17 @@ export function millProgram(
             skipped.push({ op, reason: "knifeOp" });
             continue;
         }
-        const list = operationMoves(op, t, m.heights, surface);
+        let list = operationMoves(op, t, m.heights, surface, map);
         // every operation ends up at the safe height (a pocket's last ring may leave the cutter
         // down, staying for a next ring that did not come)
         const end = list.at(-1);
         if (end && end.z < m.heights.safeZ - 1e-9)
             list.push({ type: "rapid", x: end.x, y: end.y, z: m.heights.safeZ });
+        if (map && !isKnife(t)) {
+            const safe = guardRapids(list, pos, t, map, m.heights.clearance);
+            list = safe.moves;
+            madeSafe += safe.fixed;
+        }
         if (list.length === 0) {
             skipped.push({ op, reason: "noGeometry" });
             continue;
@@ -248,7 +277,7 @@ export function millProgram(
     out.push("", "M5", `G0 Z${f(m.heights.safeZ)}`, ...post.end, "");
     // the hard rule, whatever was built above: a knife's program has no word that turns a spindle
     const lines = knife ? withoutSpindle(out) : out;
-    return { gcode: lines.join("\n"), moves, seconds, skipped, bounds: b, knife };
+    return { gcode: lines.join("\n"), moves, seconds, skipped, bounds: b, knife, madeSafe };
 }
 
 /** The spindle started (and the air / coolant), with its spin-up wait: the seconds that takes. */

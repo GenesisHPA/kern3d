@@ -214,7 +214,13 @@ export class MillEditor {
     }
 
     private program() {
-        return millProgram(this.data.operations, this.data.tools, this.data.machine, this.surface());
+        return millProgram(
+            this.data.operations,
+            this.data.tools,
+            this.data.machine,
+            this.surface(),
+            this.data.stock,
+        );
     }
 
     /** The part's heights for 3D operations: from the job's body, kept while it and the stock stay. */

@@ -4,6 +4,7 @@
 import { type CamTool, isKnife, knifeOf } from "./camTools";
 import { knifeCanDo, knifeLineMoves, knifeRingMoves } from "./dragKnife";
 import { intersectRegions, offsetRegion, oriented, type Pt, region, ringArea, ringLength } from "./offset";
+import type { StockMap } from "./stockMap";
 import {
     finish3d,
     type HeightField,
@@ -425,9 +426,21 @@ export function operationMoves(
     h: Heights,
     /** The part's surface (3D roughing / finishing): from the body the job was read from. */
     surface?: HeightField,
+    /**
+     * The stock as the program has left it before this operation (`millProgram` keeps it): where
+     * the operation would start below it (a level «already cleared» that was not, a place its
+     * roughing could not get into) it starts from the stock instead, in its steps.
+     */
+    stock?: StockMap,
 ): MillMove[] {
     if (isKnife(tool)) return knifeMoves(op, tool, h);
     const c = cutData(op, tool);
+    // the highest stock under the cutter anywhere over an area of its centres / along a ring (a
+    // hair inside its edge: a wall's allowance beside it is no stock in the way)
+    const reach = Math.max((tool.diameter / 2) * 0.5, tool.diameter / 2 - 0.3);
+    const stockOver = (area: Pt[][]) =>
+        stock && area.length > 0 ? stock.highestIn(offsetRegion(area, reach)) : -Infinity;
+    const stockAlong = (ring: Pt[]) => (stock ? stock.highestAlong(ring, reach, true) : -Infinity);
     // where the material starts: a profile / pocket under a level already cleared
     const start =
         op.kind === "profile" || op.kind === "pocket" || (op.kind === "engrave" && !op.onSurface)
@@ -530,10 +543,30 @@ export function operationMoves(
             st,
             op.rings.length > 0 ? op.rings : undefined,
         );
-        // cavity by cavity: each pass from the level above it in the same area
-        for (const pass of levelsCut)
+        // cavity by cavity: each pass from the level above it in the same area — and where the
+        // stock is really higher than that (the level above did not get there; a band of the
+        // step-down finishing over more than its band), the levels between taken first: the
+        // stock followed as this operation cuts it
+        const own = stock?.copy();
+        const terraced = op.cusp !== undefined;
+        const bandOf = op.band ?? 2.5;
+        for (const pass of levelsCut) {
+            const done = path.moves.length;
+            const top = own?.highestIn(offsetRegion(pass.rounds.at(-1) ?? [], reach));
+            const meant = terraced ? Math.max(pass.from, pass.z + bandOf) : pass.from;
+            let from = pass.from;
+            if (top !== undefined && top > meant + 0.05) {
+                from = Math.max(from, top);
+                for (const z of levelsFrom(-top, -pass.z, terraced ? bandOf : c.stepDown).slice(0, -1)) {
+                    for (const r of pass.rounds.flat())
+                        cutRing(path, r, [z], { ramp: op.ramp, from, stay: c.stepOver * 1.5 });
+                    from = z;
+                }
+            }
             for (const r of pass.rounds.flat())
-                cutRing(path, r, [pass.z], { ramp: op.ramp, from: pass.from, stay: c.stepOver * 1.5 });
+                cutRing(path, r, [pass.z], { ramp: op.ramp, from, stay: c.stepOver * 1.5 });
+            own?.cutMoves(path.moves, done, tool);
+        }
         return path.moves;
     }
     if (op.kind === "helix" || op.kind === "thread") return helixMoves(op, tool, h, c.stepDown);
@@ -681,9 +714,25 @@ export function operationMoves(
         // own steps at the tool's own feed, the rings after it at the full depth
         const slotFirst = !finish?.only && c.stepDown > tool.stepDown * 1.2 && rounds.length > 1;
         const ordered = (slotFirst ? rounds.slice(1) : rounds).flat();
-        clearing.forEach((level, i) => {
+        // the stock over this area as the program has really left it: higher than the operation
+        // was told (a level above cut later by another tool, an open step let out wider than the
+        // level above, a place the roughing's cutter could not get into) — its levels from there
+        let areaFirst = first;
+        let areaClearing = clearing;
+        let extra = 0;
+        const top = stockOver(area);
+        if (top > first + (finish?.only ? 0.3 : 0.05)) {
+            const floor = finish ? finish.floor : 0;
+            const steps = levelsFrom(-top, op.depth - floor, finish?.only ? tool.stepDown : c.stepDown);
+            areaFirst = top;
+            areaClearing = finish && finish.floor > 0 ? [...steps, -op.depth] : steps;
+            // finishing only: those are roughing, at the tool's own feed
+            if (finish?.only) extra = steps.length;
+        }
+        areaClearing.forEach((level, i) => {
             // finishing only: the floor taken from where the roughing stopped
-            const from = i === 0 ? first : clearing[i - 1];
+            const from = i === 0 ? areaFirst : areaClearing[i - 1];
+            path.feedScale = i < extra ? Math.min(1, tool.feed / Math.max(1, c.feed)) : 1;
             if (slotFirst) {
                 const steps = levelsFrom(-from, -level, Math.max(0.05, tool.stepDown)).map((z) => z);
                 path.feedScale = Math.min(1, tool.feed / Math.max(1, c.feed));
@@ -698,13 +747,27 @@ export function operationMoves(
                     stay: c.stepOver * 1.5,
                 });
         });
+        path.feedScale = 1;
         at = path.last() ?? at;
     }
-    // then the walls (and the islands' walls): light passes at full depth
+    // then the walls (and the islands' walls): light passes at full depth — a ring that meets
+    // stock the roughing left standing (a place narrower than its cutter and allowances) cuts it
+    // down first in the tool's own steps at its own feed, not in one pass at full depth
     if (finish)
         for (const left of finish.allowances)
-            for (const r of offsetRegion(base, -(radius + left)))
-                cutRing(path, oriented(r, op.climb), finish.levels, { ramp: false, from: -op.depth });
+            for (const r of offsetRegion(base, -(radius + left))) {
+                const ring = oriented(r, op.climb);
+                // (only after a roughing of its own before: the stock known is as it left it)
+                const top = finish.only ? stockAlong(ring) : -Infinity;
+                if (top > -op.depth + finish.floor + 0.25) {
+                    path.feedScale = Math.min(1, tool.feed / Math.max(1, c.feed));
+                    cutRing(path, ring, levelsFrom(-top, op.depth, tool.stepDown), {
+                        ramp: false,
+                        from: top,
+                    });
+                    path.feedScale = 1;
+                } else cutRing(path, ring, finish.levels, { ramp: false, from: -op.depth });
+            }
     return path.moves;
 }
 
