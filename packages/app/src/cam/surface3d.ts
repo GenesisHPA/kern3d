@@ -361,7 +361,7 @@ export function rough3d(
             inBand = (k) => tips[k] <= level + 1e-6 && tips[k] > level - band && near[k] === 1;
         }
         const free = cellsRegion(f, inBand);
-        const here = components(intersect(free, within)).map((area) => ({
+        const here: Node[] = components(intersect(free, within)).map((area) => ({
             z: level,
             area,
             children: [] as Node[],
