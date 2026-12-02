@@ -553,7 +553,7 @@ export function operationMoves(
         for (const pass of levelsCut) {
             const done = path.moves.length;
             const top = own?.highestIn(offsetRegion(pass.rounds.at(-1) ?? [], reach));
-            const meant = terraced ? Math.max(pass.from, pass.z + bandOf) : pass.from;
+            const meant = terraced ? pass.z + bandOf : pass.from;
             let from = pass.from;
             if (top !== undefined && top > meant + 0.05) {
                 from = Math.max(from, top);

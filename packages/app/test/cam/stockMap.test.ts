@@ -2,7 +2,8 @@ import { describe, expect, test } from "@rstest/core";
 import { defaultMillMachine, millProgram } from "../../src/cam/camGcode";
 import { type CamTool, defaultTools } from "../../src/cam/camTools";
 import { guardRapids, StockMap } from "../../src/cam/stockMap";
-import type { CamOperation, MillMove } from "../../src/cam/toolpath";
+import { heightField } from "../../src/cam/surface3d";
+import { type CamOperation, type MillMove, operationMoves } from "../../src/cam/toolpath";
 
 const square = (s: number, x = 0, y = 0) => [
     { x, y },
@@ -175,5 +176,41 @@ describe("the stock left, and no rapid through it", () => {
         const deep = second.findIndex((m) => m.z < -1);
         expect(second[deep].type).toBe("rapid");
         expect(second[deep].z).toBeCloseTo(-2, 6);
+    });
+
+    test("the step-down finishing where its roughing never went: down in bands, not a band's depth at once", () => {
+        // a pyramid 10 mm tall in a 40×40 stock; the roughing it counts on was never run
+        const position = [0, 0, -10, 40, 0, -10, 40, 40, -10, 0, 40, -10, 20, 20, 0];
+        const index = [0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4];
+        const stock = { minX: 0, minY: 0, width: 40, height: 40, top: 0, bottom: -10 };
+        const surface = heightField({ position, index }, stock);
+        const fine: CamTool = { ...tool, diameter: 3, stepDown: 0.9, stepOver: 1.2 };
+        const terrace = op({
+            kind: "rough3d",
+            toolId: fine.id,
+            depth: 10,
+            cusp: 0.3,
+            band: 2.3,
+            roughBefore: { diameter: 6, allowance: 0.3, stepDown: 1.8 },
+            rings: [square(30, 5, 5)],
+        });
+        const deepest = (moves: MillMove[]) => {
+            const replay = new StockMap(stock, 0.25);
+            let pos = { x: 0, y: 0, z: 5 };
+            let worst = 0;
+            for (const m of moves) {
+                if (m.type !== "rapid") {
+                    worst = Math.max(worst, replay.intrusion(pos, m, fine, 1.2));
+                    replay.cut(pos, m, fine);
+                }
+                pos = m;
+            }
+            return worst;
+        };
+        const h = { safeZ: 5, clearance: 1 };
+        // planned blind (the stock the roughing should have left), it takes over 5 mm at once
+        expect(deepest(operationMoves(terrace, fine, h, surface))).toBeGreaterThan(4);
+        const worst = deepest(operationMoves(terrace, fine, h, surface, new StockMap(stock, 0.25)));
+        expect(worst).toBeLessThanOrEqual(2.3 + 0.1);
     });
 });
