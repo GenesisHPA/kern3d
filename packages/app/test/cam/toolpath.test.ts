@@ -1,7 +1,7 @@
 import { describe, expect, test } from "@rstest/core";
 import { defaultMillMachine, millProgram } from "../../src/cam/camGcode";
 import { type CamTool, cutWidthAt, defaultTools } from "../../src/cam/camTools";
-import { offsetRegion, ringArea } from "../../src/cam/offset";
+import { offsetRegion, ringArea, thinned } from "../../src/cam/offset";
 import { type CamOperation, levels, operationMoves } from "../../src/cam/toolpath";
 
 const square = (s: number, x = 0, y = 0) => [
@@ -84,6 +84,69 @@ describe("cam toolpaths", () => {
         expect(Math.min(...xs(m))).toBeCloseTo(1, 3);
         const nearMiddle = m.some((p) => Math.abs(p.x - 5) < 0.9 && Math.abs(p.y - 5) < 0.9);
         expect(nearMiddle).toBe(true);
+    });
+
+    test("pocket round a round island: rings without crowded µm steps, G-code without moves to where it is", () => {
+        const island = Array.from({ length: 256 }, (_, i) => {
+            const a = (-i / 256) * Math.PI * 2;
+            return { x: 30 + 7 * Math.cos(a), y: 30 + 7 * Math.sin(a) };
+        });
+        const ten: CamTool = { ...tool, diameter: 10, stepDown: 2, stepOver: 1.5 };
+        const pocket = op({ kind: "pocket", depth: 2, toolId: ten.id, rings: [square(60), island] });
+        const m = cutting(operationMoves(pocket, ten, h));
+        let crowded = 0;
+        for (let i = 1; i < m.length; i++)
+            if (Math.hypot(m[i].x - m[i - 1].x, m[i].y - m[i - 1].y, m[i].z - m[i - 1].z) < 0.002) crowded++;
+        expect(crowded / m.length).toBeLessThan(0.01);
+        // the island kept clear by the cutter's radius
+        for (const p of m) expect(Math.hypot(p.x - 30, p.y - 30)).toBeGreaterThan(7 + 5 - 0.01);
+
+        const p = millProgram([pocket], [ten], defaultMillMachine());
+        const at = { X: 0, Y: 0, Z: 0 };
+        let mode = "";
+        for (const line of p.gcode.split("\n")) {
+            if (line.startsWith("(") || !/[XYZ]/.test(line)) continue;
+            const g = /^G([0-3])\b/.exec(line)?.[1];
+            if (g) mode = g;
+            const words = Object.fromEntries(
+                [...line.matchAll(/([XYZ])(-?[\d.]+)/g)].map((w) => [w[1], Number(w[2])]),
+            );
+            const to = { X: words.X ?? at.X, Y: words.Y ?? at.Y, Z: words.Z ?? at.Z };
+            const still = to.X === at.X && to.Y === at.Y && to.Z === at.Z;
+            // (the safe height after the spindle stops is written whatever)
+            if (line !== "G0 Z5") expect(still).toBe(false);
+            // an arc that ends where it starts would be a full circle
+            if (mode === "2" || mode === "3") expect(to.X !== at.X || to.Y !== at.Y).toBe(true);
+            Object.assign(at, to);
+        }
+    });
+
+    test("thinned: a ring without the vertices on the line through their neighbours, within 1 µm", () => {
+        const circle = Array.from({ length: 4000 }, (_, i) => {
+            const a = (i / 4000) * Math.PI * 2;
+            return { x: 10 * Math.cos(a), y: 10 * Math.sin(a) };
+        });
+        const t = thinned(circle);
+        expect(t.length).toBeLessThan(circle.length / 4);
+        expect(Math.abs(ringArea(t))).toBeCloseTo(Math.abs(ringArea(circle)), 1);
+        // every vertex dropped within 1 µm of the ring left
+        for (const p of circle) {
+            let best = Infinity;
+            for (let i = 0; i < t.length; i++) {
+                const a = t[i];
+                const b = t[(i + 1) % t.length];
+                const dx = b.x - a.x;
+                const dy = b.y - a.y;
+                const k = Math.max(
+                    0,
+                    Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy)),
+                );
+                best = Math.min(best, Math.hypot(a.x + k * dx - p.x, a.y + k * dy - p.y));
+            }
+            expect(best).toBeLessThan(0.0011);
+        }
+        // a square stays its four corners
+        expect(thinned([...square(10), { x: 0, y: 5 }]).length).toBe(4);
     });
 
     test("drill pecks and retracts", () => {

@@ -83,8 +83,12 @@ function boolean(a: readonly Pt[][], b: readonly Pt[][], type: number): Pt[][] {
     if (b.length > 0) c.AddPaths(toInt(b), ClipperLib.PolyType.ptClip, true);
     const out: IntPath[] = [];
     c.Execute(type, out, ClipperLib.PolyFillType.pftNonZero, ClipperLib.PolyFillType.pftNonZero);
-    return fromInt(out);
+    // without the slivers of no area a wall seen edge-on leaves (a hole's wall under a level)
+    return fromInt(out).filter((r) => Math.abs(ringArea(r)) > SLIVER_AREA);
 }
+
+/** A ring of less area than this, mm², is a sliver (a Ø0.1 mm hole is 0.008). */
+const SLIVER_AREA = 1e-3;
 
 /** The union of rings (any orientation counts as inside). */
 export function union(rings: readonly Pt[][], more: readonly Pt[][] = []): Pt[][] {

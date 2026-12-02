@@ -3,7 +3,16 @@
 
 import { type CamTool, isKnife, knifeOf } from "./camTools";
 import { knifeCanDo, knifeLineMoves, knifeRingMoves } from "./dragKnife";
-import { intersectRegions, offsetRegion, oriented, type Pt, region, ringArea, ringLength } from "./offset";
+import {
+    intersectRegions,
+    offsetRegion,
+    oriented,
+    type Pt,
+    region,
+    ringArea,
+    ringLength,
+    thinned,
+} from "./offset";
 import type { StockMap } from "./stockMap";
 import {
     finish3d,
@@ -704,10 +713,13 @@ export function operationMoves(
         });
         const area = left.splice(bi, 1)[0];
         const rounds: Pt[][][] = [];
+        // each ring shrunk from the area itself (shrinking by a and then b is shrinking by a + b):
+        // shrunk from the ring before, it inherits all of that one's vertices and its round joins
+        // add more every time, thousands crowded µm apart in the middle
         let current = area;
         while (current.length > 0 && rounds.length < 2000) {
             rounds.push(current);
-            current = offsetRegion(current, -c.stepOver);
+            current = offsetRegion(area, -c.stepOver * rounds.length).map((r) => thinned(r));
         }
         rounds.reverse();
         // a fast roughing (a pass deeper than the tool's own, a narrow step-over, a raised feed):

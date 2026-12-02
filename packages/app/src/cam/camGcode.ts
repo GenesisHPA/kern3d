@@ -210,12 +210,24 @@ export function millProgram(
                         const start0 = pos;
                         for (const q of pieces) {
                             const to = q.to;
-                            const g = q.kind === "line" ? "G1" : q.clockwise ? "G2" : "G3";
+                            // compared as written: a difference under the last digit is no move
+                            const dx = f(to.x) !== f(pos.x);
+                            const dy = f(to.y) !== f(pos.y);
+                            const dz = f(to.z) !== f(pos.z);
+                            // an arc that ends where it starts as written is a full circle to the
+                            // controller — a short one written as the line it is
+                            const arc = q.kind === "arc" && (dx || dy);
+                            if (!arc && !dx && !dy && !dz) {
+                                pos = { x: to.x, y: to.y, z: to.z };
+                                continue;
+                            }
+                            const g = !arc ? "G1" : q.kind === "arc" && q.clockwise ? "G2" : "G3";
                             const words = [g === mode ? "" : g];
-                            if (to.x !== pos.x || q.kind === "arc") words.push(`X${f(to.x)}`);
-                            if (to.y !== pos.y || q.kind === "arc") words.push(`Y${f(to.y)}`);
-                            if (to.z !== pos.z) words.push(`Z${f(to.z)}`);
-                            if (q.kind === "arc") words.push(`I${f(q.cx - pos.x)}`, `J${f(q.cy - pos.y)}`);
+                            if (dx || arc) words.push(`X${f(to.x)}`);
+                            if (dy || arc) words.push(`Y${f(to.y)}`);
+                            if (dz) words.push(`Z${f(to.z)}`);
+                            if (arc && q.kind === "arc")
+                                words.push(`I${f(q.cx - pos.x)}`, `J${f(q.cy - pos.y)}`);
                             if (runFeed !== feed) {
                                 words.push(`F${Math.round(runFeed)}`);
                                 feed = runFeed;
@@ -250,16 +262,20 @@ export function millProgram(
                       ? c.plunge
                       : c.feed * (mv.feedScale ?? 1);
             const words = [g === mode ? "" : g];
-            if (mv.x !== pos.x) words.push(`X${f(mv.x)}`);
-            if (mv.y !== pos.y) words.push(`Y${f(mv.y)}`);
-            if (mv.z !== pos.z) words.push(`Z${f(mv.z)}`);
+            // compared as written: a difference under the last digit is no move
+            if (f(mv.x) !== f(pos.x)) words.push(`X${f(mv.x)}`);
+            if (f(mv.y) !== f(pos.y)) words.push(`Y${f(mv.y)}`);
+            if (f(mv.z) !== f(pos.z)) words.push(`Z${f(mv.z)}`);
             if (g === "G1" && want !== feed) {
                 words.push(`F${Math.round(want)}`);
                 feed = want;
             }
             const line = words.filter((w) => w !== "").join(" ");
-            if (line !== "" && line !== g) out.push(line);
-            mode = g;
+            // the mode only as written: a line left out sets nothing on the controller
+            if (line !== "" && line !== g) {
+                out.push(line);
+                mode = g;
+            }
             const d = Math.hypot(mv.x - pos.x, mv.y - pos.y, mv.z - pos.z);
             seconds += (d / want) * 60;
             pos = { x: mv.x, y: mv.y, z: mv.z };
