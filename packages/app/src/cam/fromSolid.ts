@@ -464,7 +464,8 @@ export function jobFromSolid(
         rounds?: "auto" | "steps" | "ball";
         /**
          * The pockets' roughing (each level's, the windows', the smaller cutter's rest) by
-         * adaptive clearing instead of rings (`CamOperation.adaptive`). Undefined — rings.
+         * adaptive clearing instead of rings (`CamOperation.adaptive`). Undefined — adaptive (on by
+         * default); false — rings.
          */
         adaptive?: boolean;
     } = {},
@@ -487,7 +488,8 @@ export function jobFromSolid(
         };
     };
     const setup = opts.setup ?? "single";
-    const adaptive = opts.adaptive === true ? { adaptive: true } : {};
+    // adaptive clearing unless turned off (opts.adaptive === false)
+    const adaptive = opts.adaptive === false ? {} : { adaptive: true };
     // the stock's top: the part's top plus what the facing takes
     const topZ = r.max[2] + face;
     const shift: [number, number, number] = [margin - r.min[0], margin - r.min[1], -topZ];

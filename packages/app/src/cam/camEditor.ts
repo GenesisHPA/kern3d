@@ -376,7 +376,7 @@ export class MillEditor {
      * «Распознать деталь»: the body read as a 2.5D part — the stock set round it, a pocket per
      * level (each from the one above), the holes through, the outline cut out with tabs.
      */
-    private readPart(bodyId: string, setup: "single" | "A" | "B" = "single", adaptive = false) {
+    private readPart(bodyId: string, setup: "single" | "A" | "B" = "single", adaptive = true) {
         const mesh = this.bodyMesh(bodyId, setup === "B");
         const reading = mesh && readSolid(mesh);
         if (!mesh || !reading) {
@@ -552,7 +552,8 @@ export class MillEditor {
             let body = bodies[0].id;
             let view: ModelView = "top";
             let setup: "single" | "A" | "B" = "single";
-            let adaptive = false;
+            // adaptive clearing is on by default (the checkbox turns it off)
+            let adaptive = true;
             out.push(
                 el(
                     "div",
@@ -744,6 +745,8 @@ export class MillEditor {
             holeDiameter: kind === "helix" ? 8 : kind === "thread" ? 8 : undefined,
             pitch: kind === "thread" ? 1.25 : undefined,
             chamferWidth: kind === "chamfer" ? 0.5 : undefined,
+            // a new pocket clears adaptively by default (turned off in its panel)
+            adaptive: kind === "pocket" ? true : undefined,
         };
         if (kind === "rough3d" || kind === "finish3d") return op;
         if (kind === "facing") {

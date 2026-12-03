@@ -90,10 +90,10 @@ describe("a part read from a solid", () => {
         expect(fin.length).toBeLessThan(cutting.length);
     });
 
-    test("adaptive roughing on request: the pockets' roughing only, the finishing as before", () => {
+    test("adaptive roughing by default, rings when turned off: the pockets' roughing only, the finishing as before", () => {
         const tools = defaultTools().filter((t) => t.kind === "flat" && t.diameter === 6);
-        const rings = jobFromSolid(readSolid(plate)!, tools, 8, { face: 0 });
-        const j = jobFromSolid(readSolid(plate)!, tools, 8, { face: 0, adaptive: true });
+        const rings = jobFromSolid(readSolid(plate)!, tools, 8, { face: 0, adaptive: false });
+        const j = jobFromSolid(readSolid(plate)!, tools, 8, { face: 0 });
         expect(rings.operations.some((o) => o.adaptive)).toBe(false);
         expect(j.operations.map((o) => o.adaptive === true)).toEqual([true, true, false, false, false]);
         // the same job otherwise
