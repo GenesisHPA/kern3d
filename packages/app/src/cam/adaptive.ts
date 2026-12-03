@@ -299,10 +299,13 @@ class Planner {
     clearWay(a: Pt, b: Pt): boolean {
         const len = Math.hypot(b.x - a.x, b.y - a.y);
         const n = Math.max(1, Math.ceil(len / Math.max(this.g.h * 2, this.r * 0.1)));
+        let prev: Pt | undefined;
         for (let k = 0; k <= n; k++) {
             const q = { x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n };
             if (k > 0 && k < n && !this.isAllowed(q)) return false;
-            if (this.touches(q)) return false;
+            // (past the first disc, only what each step adds)
+            if (this.touches(q, prev)) return false;
+            prev = q;
         }
         return true;
     }
@@ -318,21 +321,32 @@ class Planner {
             const q = turned(p, dir, ((deg * Math.PI) / 180) * this.toward, this.s);
             return { deg, q, n: this.isAllowed(q) ? this.count(q, p) : Infinity };
         };
-        const tries = TURNS.map(at);
         const ok = (t: { n: number }) => t.n <= this.target;
-        let pick: { k: number; d: number } | undefined;
-        for (let k = 0; k + 1 < tries.length; k++)
-            if (ok(tries[k]) && !ok(tries[k + 1])) {
-                const d = Math.abs(tries[k].deg);
-                if (!pick || d < pick.d) pick = { k, d };
+        // straight on within the load: turned into the material until it is not (the sharpest
+        // turn if it never is); over it: turned away until it is (none — no step)
+        const k0 = TURNS.indexOf(0);
+        let lo = at(0);
+        let hi: number | undefined;
+        if (ok(lo)) {
+            for (let k = k0 + 1; k < TURNS.length && hi === undefined; k++) {
+                const t = at(TURNS[k]);
+                if (ok(t)) lo = t;
+                else hi = t.deg;
             }
-        if (!pick) {
-            const last = tries[tries.length - 1];
-            return ok(last) ? last : undefined;
+            if (hi === undefined) return lo;
+        } else {
+            hi = 0;
+            let found = false;
+            for (let k = k0 - 1; k >= 0 && !found; k--) {
+                const t = at(TURNS[k]);
+                if (ok(t)) {
+                    lo = t;
+                    found = true;
+                } else hi = t.deg;
+            }
+            if (!found) return undefined;
         }
         // halve between the last turn within the load and the first over it
-        let lo = tries[pick.k];
-        let hi = tries[pick.k + 1].deg;
         for (let i = 0; i < 5; i++) {
             const mid = at((lo.deg + hi) / 2);
             if (ok(mid)) lo = mid;
@@ -393,24 +407,45 @@ class Planner {
     nextStart(at: Pt): { p: Pt; dir: Pt; cell: number; also?: number } | undefined {
         const { g, material, cleared, tried } = this;
         const { nx, ny, h } = g;
-        const edge: { k: number; d: number }[] = [];
+        // the blocks with material left, nearest first; their edge cells taken in as the search
+        // reaches them (the nearest edge cell is in a block no farther than it)
         const by = Math.ceil(ny / BLOCK);
+        const span = BLOCK * h;
+        const blocks: { b: number; d: number }[] = [];
         for (let bj = 0; bj < by; bj++)
             for (let bi = 0; bi < this.bx; bi++) {
                 if (this.left[bj * this.bx + bi] <= 0) continue;
-                const j1 = Math.min(ny - 1, (bj + 1) * BLOCK);
-                const i1 = Math.min(nx - 1, (bi + 1) * BLOCK);
-                for (let j = Math.max(1, bj * BLOCK); j < j1; j++)
-                    for (let i = Math.max(1, bi * BLOCK); i < i1; i++) {
-                        const k = j * nx + i;
-                        if (material[k] !== 1 || cleared[k] !== 0 || tried[k] === 1) continue;
-                        if (cleared[k - 1] || cleared[k + 1] || cleared[k - nx] || cleared[k + nx])
-                            edge.push({ k, d: Math.hypot(g.x0 + i * h - at.x, g.y0 + j * h - at.y) });
-                    }
+                const dx = Math.max(0, Math.abs(g.x0 + (bi + 0.5) * span - at.x) - span / 2);
+                const dy = Math.max(0, Math.abs(g.y0 + (bj + 0.5) * span - at.y) - span / 2);
+                blocks.push({ b: bj * this.bx + bi, d: Math.hypot(dx, dy) });
             }
-        edge.sort((a, b) => a.d - b.d);
+        blocks.sort((a, b) => a.d - b.d);
+        const edge: { k: number; d: number }[] = [];
+        const take = (b: number) => {
+            const bj = Math.floor(b / this.bx);
+            const bi = b - bj * this.bx;
+            const j1 = Math.min(ny - 1, (bj + 1) * BLOCK);
+            const i1 = Math.min(nx - 1, (bi + 1) * BLOCK);
+            for (let j = Math.max(1, bj * BLOCK); j < j1; j++)
+                for (let i = Math.max(1, bi * BLOCK); i < i1; i++) {
+                    const k = j * nx + i;
+                    if (material[k] !== 1 || cleared[k] !== 0 || tried[k] === 1) continue;
+                    if (cleared[k - 1] || cleared[k + 1] || cleared[k - nx] || cleared[k + nx])
+                        edge.push({ k, d: Math.hypot(g.x0 + i * h - at.x, g.y0 + j * h - at.y) });
+                }
+        };
         const worth = this.target * 3;
-        for (const e of edge) {
+        let next = 0;
+        for (;;) {
+            // (sorted farthest first: the nearest popped)
+            let grew = false;
+            while (next < blocks.length && (edge.length === 0 || blocks[next].d <= edge[edge.length - 1].d)) {
+                take(blocks[next++].b);
+                grew = true;
+            }
+            if (grew) edge.sort((a, b) => b.d - a.d);
+            const e = edge.pop();
+            if (!e) return undefined;
             if (tried[e.k] === 1) continue;
             // from the front's far end: the walk then takes all of it in one go
             const way = this.upstream(e.k);
@@ -424,7 +459,6 @@ class Planner {
             const ej = Math.floor(e.k / nx);
             this.giveUp(e.k - ej * nx, ej);
         }
-        return undefined;
     }
 
     /** Whether the cell is on the edge of the material left: uncut, beside cut ground. */
@@ -546,8 +580,8 @@ class Planner {
         return undefined;
     }
 
-    /** Whether the cutter at q touches material not yet cut. */
-    touches(q: Pt): boolean {
+    /** Whether the cutter at q touches material not yet cut (outside its disc at p, if given). */
+    touches(q: Pt, p?: Pt): boolean {
         const { g, mat, cleared } = this;
         const h = g.h;
         const j0 = Math.max(0, Math.ceil((q.y - this.r - g.y0) / h));
@@ -558,8 +592,23 @@ class Planner {
             const sq = Math.sqrt(dq);
             const row = j * g.nx;
             const b = Math.min(g.nx - 1, Math.floor((q.x + sq - g.x0) / h));
-            for (let i = Math.max(0, Math.ceil((q.x - sq - g.x0) / h)); i <= b; i++)
+            let c = 1;
+            let d = 0;
+            if (p !== undefined) {
+                const dp = this.r2 - (g.y0 + j * h - p.y) ** 2;
+                if (dp >= 0) {
+                    const sp = Math.sqrt(dp);
+                    c = Math.ceil((p.x - sp - g.x0) / h);
+                    d = Math.floor((p.x + sp - g.x0) / h);
+                }
+            }
+            for (let i = Math.max(0, Math.ceil((q.x - sq - g.x0) / h)); i <= b; i++) {
+                if (i >= c && i <= d) {
+                    i = d;
+                    continue;
+                }
                 if (mat[row + i] === 1 && cleared[row + i] === 0) return true;
+            }
         }
         return false;
     }
@@ -617,9 +666,11 @@ class Planner {
     hopClear(a: Pt, b: Pt): boolean {
         const len = Math.hypot(b.x - a.x, b.y - a.y);
         const n = Math.max(1, Math.ceil(len / Math.max(this.g.h * 2, this.r * 0.2)));
+        let prev: Pt | undefined;
         for (let k = 1; k < n; k++) {
             const q = { x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n };
-            if (!this.isAllowed(q) || this.count(q, undefined) > 0) return false;
+            if (!this.isAllowed(q) || this.touches(q, prev)) return false;
+            prev = q;
         }
         return true;
     }
