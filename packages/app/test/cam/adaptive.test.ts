@@ -155,8 +155,8 @@ function checked(pocket: Pt[][], radius: number, w: number, climb = true) {
     const r = replay(pocket, p, radius, w);
     // the load as cut (the slowed cuts at their feed): within the step-over, a margin for the rasters
     expect(r.load).toBeLessThan(1.3);
-    // a straight cut a step-over deep engages acos(1 − w/r); never a slot's half round
-    expect(r.angle).toBeLessThan(150);
+    // a straight cut a step-over deep engages acos(1 − w/r) (here 40–46°); a slot, half round
+    expect(r.angle).toBeLessThan(90);
     // links at depth cross cleared ground only
     expect(r.linkCut).toBeLessThan(0.05);
     return { plan: p, ...r };
@@ -199,6 +199,13 @@ describe("adaptive clearing", () => {
         ];
         // the channel 6 wide for a Ø4 at 0.8 a step: the cutter has 2 mm to weave in
         const { plan, left } = checked([pocket], 2, 0.8);
+        expect(left).toBeLessThan(plan.total * 0.01);
+    });
+
+    test("two islands a little more than the cutter apart: the gap between them taken in arcs too", () => {
+        const pocket = [rect(0, 0, 70, 40), circle(25, 20, 8, 96, true), circle(48, 20, 8, 96, true)];
+        // the gap 7 wide for a Ø6 at 0.9 a step
+        const { plan, left } = checked(pocket, 3, 0.9);
         expect(left).toBeLessThan(plan.total * 0.01);
     });
 
@@ -263,6 +270,14 @@ describe("adaptive pocket in the program", () => {
         // the cutter goes down only along the helix (and at plunge feed over cleared ground)
         const zs = [...new Set(moves.filter((m) => m.type === "feed").map((m) => m.z))];
         expect(zs.filter((z) => z < -3 - 1e-6 && z > -6 + 1e-6).length).toBeGreaterThan(10);
+        // as gently as a ramp (4°), on a circle a third of the cutter or so across, inside the area
+        let prev = moves[0];
+        for (const m of moves) {
+            const run = Math.hypot(m.x - prev.x, m.y - prev.y);
+            if (m.type === "feed" && m.z < prev.z - 1e-9)
+                expect(prev.z - m.z).toBeLessThanOrEqual(run * Math.tan((4 * Math.PI) / 180) + 1e-6);
+            prev = m;
+        }
         // inside the pocket's centres everywhere it cuts
         const grown = offsetRegion(offsetRegion([L], -3), 0.02);
         for (const m of moves) if (m.type !== "rapid" && m.z < 0) expect(inside(m, grown)).toBe(true);
