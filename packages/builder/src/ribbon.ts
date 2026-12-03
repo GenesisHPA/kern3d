@@ -209,7 +209,12 @@ export const ParametricRibbonProfiles: RibbonProfileExtra[] = [
                     "feature.draft",
                     "feature.split",
                     ["feature.offsetFace", "feature.removeFeature"],
-                    ["modify.makeEditable", "modify.recoverCylinders", "modify.rebuildFromMesh"],
+                    [
+                        "modify.makeEditable",
+                        "modify.recoverCylinders",
+                        "modify.rebuildFromMesh",
+                        "modify.exactSurfaces",
+                    ],
                     "feature.fuse",
                     "feature.cut",
                     ["feature.common"],

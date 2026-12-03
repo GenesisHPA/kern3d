@@ -2,7 +2,12 @@
 // See LICENSE file in the project root for full license information.
 
 import { cross, dot, normalize, normalOf, sub, type TriMesh, type Vec3, vertex } from "./mesh";
+import { meshTolerance, prepareMesh } from "./meshfit/prep";
+import { type Region, regionSteps } from "./meshfit/split";
+import { basis, jacobiEigen, type Primitive, primitiveDistance, solve, surfaceNormal } from "./primitive";
 import { symmetricEigen } from "./regions";
+
+export { basis, jacobiEigen, type Primitive, primitiveDistance, surfaceNormal } from "./primitive";
 
 /**
  * The mesh as the faces a CAD model is made of: planes, cylinders, cones, spheres and tori, each
@@ -20,21 +25,6 @@ import { symmetricEigen } from "./regions";
  * 3. What is left is planes — or, where small facets meet at gentle bends and no primitive
  *    took them, a freeform region.
  */
-
-export type Primitive =
-    | { readonly kind: "plane"; readonly normal: Vec3; readonly d: number }
-    | { readonly kind: "cylinder"; readonly axis: Vec3; readonly point: Vec3; readonly radius: number }
-    /** `axis` points from the apex into the cone; `angle` is the half-angle, radians. */
-    | { readonly kind: "cone"; readonly axis: Vec3; readonly apex: Vec3; readonly angle: number }
-    | { readonly kind: "sphere"; readonly center: Vec3; readonly radius: number }
-    | {
-          readonly kind: "torus";
-          readonly axis: Vec3;
-          readonly center: Vec3;
-          readonly major: number;
-          readonly minor: number;
-      }
-    | { readonly kind: "free" };
 
 export interface Border {
     /** The neighbouring segment. */
@@ -62,40 +52,6 @@ const SMOOTH = (40 * Math.PI) / 180;
 /** A cluster spanning more than this of its primitive's turn is a face, not a facet strip. */
 const MAX_SWEEP = (40 * Math.PI) / 180;
 
-/** Signed distance of `p` from the primitive (outside the material's side is not implied). */
-export function primitiveDistance(prim: Primitive, p: Vec3): number {
-    switch (prim.kind) {
-        case "plane":
-            return dot(prim.normal, p) - prim.d;
-        case "cylinder": {
-            const d = sub(p, prim.point);
-            const h = dot(d, prim.axis);
-            return (
-                Math.hypot(d[0] - h * prim.axis[0], d[1] - h * prim.axis[1], d[2] - h * prim.axis[2]) -
-                prim.radius
-            );
-        }
-        case "cone": {
-            const d = sub(p, prim.apex);
-            const h = dot(d, prim.axis);
-            const rho = Math.hypot(d[0] - h * prim.axis[0], d[1] - h * prim.axis[1], d[2] - h * prim.axis[2]);
-            return rho * Math.cos(prim.angle) - h * Math.sin(prim.angle);
-        }
-        case "sphere":
-            return (
-                Math.hypot(p[0] - prim.center[0], p[1] - prim.center[1], p[2] - prim.center[2]) - prim.radius
-            );
-        case "torus": {
-            const d = sub(p, prim.center);
-            const h = dot(d, prim.axis);
-            const rho = Math.hypot(d[0] - h * prim.axis[0], d[1] - h * prim.axis[1], d[2] - h * prim.axis[2]);
-            return Math.hypot(rho - prim.major, h) - prim.minor;
-        }
-        case "free":
-            return 0;
-    }
-}
-
 /** The surface's smaller radius of curvature near `p` (the tube's for a torus). */
 function curvatureRadius(prim: Primitive, p: Vec3): number {
     switch (prim.kind) {
@@ -113,12 +69,6 @@ function curvatureRadius(prim: Primitive, p: Vec3): number {
         default:
             return Number.POSITIVE_INFINITY;
     }
-}
-
-/** Two unit vectors square to `a` and to each other. */
-function basis(a: Vec3): [Vec3, Vec3] {
-    const e1 = normalize(Math.abs(a[0]) < 0.9 ? cross(a, [1, 0, 0]) : cross(a, [0, 1, 0]));
-    return [e1, cross(a, e1)];
 }
 
 /** Kåsa circle through 2D points, with its largest radial residual. */
@@ -161,29 +111,6 @@ function circle2(
     const vc = (bv * suu - bu * suv) / det;
     const r = Math.sqrt(uc * uc + vc * vc + (suu + svv) / n);
     return Number.isFinite(r) ? { c: [uc + mx, vc + my], r } : undefined;
-}
-
-/** Solves the small dense system `m x = b` (Gauss, partial pivoting); undefined when singular. */
-function solve(m: number[][], b: number[]): number[] | undefined {
-    const n = b.length;
-    const a = m.map((row, i) => [...row, b[i]]);
-    for (let c = 0; c < n; c++) {
-        let p = c;
-        for (let r = c + 1; r < n; r++) if (Math.abs(a[r][c]) > Math.abs(a[p][c])) p = r;
-        if (!(Math.abs(a[p][c]) > 1e-300)) return undefined;
-        [a[c], a[p]] = [a[p], a[c]];
-        for (let r = c + 1; r < n; r++) {
-            const f = a[r][c] / a[c][c];
-            for (let k = c; k <= n; k++) a[r][k] -= f * a[c][k];
-        }
-    }
-    const x = new Array<number>(n).fill(0);
-    for (let r = n - 1; r >= 0; r--) {
-        let s = a[r][n];
-        for (let k = r + 1; k < n; k++) s -= a[r][k] * x[k];
-        x[r] = s / a[r][r];
-    }
-    return x.every(Number.isFinite) ? x : undefined;
 }
 
 /** Largest |distance| of the points from the primitive. */
@@ -451,9 +378,24 @@ interface Grown {
     readonly error: number;
 }
 
-/** The mesh's faces (see the module comment); `tol` is the fit tolerance, mm. */
-export function segmentMesh(mesh: TriMesh, tol: number): Segment[] {
-    const steps = segmentSteps(mesh, tol);
+/** How the mesh is split. */
+export interface SegmentOptions {
+    /**
+     * The planar clusters grown into primitives (the algorithm before stage 39), kept for
+     * comparison: `KERN3D_STL_SEGMENT=legacy` in the corpus runs.
+     */
+    readonly legacy?: boolean;
+    /** The distance a vertex may lie off its surface, mm (default: the mesh's own, `meshTolerance`). */
+    readonly distance?: number;
+}
+
+/**
+ * The mesh's faces (see `meshfit/split.ts`): regions grown triangle by triangle together with their
+ * surfaces, at the distance the mesh itself gives (`meshTolerance`). `tol` is the legacy
+ * algorithm's fit tolerance, mm.
+ */
+export function segmentMesh(mesh: TriMesh, tol: number, options: SegmentOptions = {}): Segment[] {
+    const steps = options.legacy === true ? segmentSteps(mesh, tol) : regionSegmentSteps(mesh, options);
     for (;;) {
         const next = steps.next();
         if (next.done === true) return next.value;
@@ -470,8 +412,9 @@ export async function segmentMeshAsync(
     tol: number,
     pause: () => Promise<void>,
     every = 100,
+    options: SegmentOptions = {},
 ): Promise<Segment[]> {
-    const steps = segmentSteps(mesh, tol);
+    const steps = options.legacy === true ? segmentSteps(mesh, tol) : regionSegmentSteps(mesh, options);
     let last = Date.now();
     for (;;) {
         const next = steps.next();
@@ -481,6 +424,76 @@ export async function segmentMeshAsync(
             last = Date.now();
         }
     }
+}
+
+/** The regions of `meshfit` as segments, with the borders between them. */
+function* regionSegmentSteps(mesh: TriMesh, options: SegmentOptions): Generator<void, Segment[]> {
+    const fm = prepareMesh(mesh);
+    const base = meshTolerance(fm);
+    const tol = options.distance === undefined ? base : { ...base, distance: options.distance };
+    const regions = yield* regionSteps(fm, tol);
+    return segmentsOfRegions(mesh, regions);
+}
+
+/** Regions (every triangle in exactly one) as segments: their area, worst vertex and borders. */
+export function segmentsOfRegions(mesh: TriMesh, regions: readonly Region[]): Segment[] {
+    const t = mesh.triangles;
+    const regionOf = new Int32Array(mesh.areas.length).fill(-1);
+    regions.forEach((r, i) => {
+        for (const k of r.tris) regionOf[k] = i;
+    });
+    const out: Segment[] = regions.map((r, id) => {
+        const prim: Primitive = r.surface ?? { kind: "free" };
+        let error = 0;
+        if (prim.kind !== "free") {
+            const seen = new Set<number>();
+            for (const k of r.tris)
+                for (let j = 0; j < 3; j++) {
+                    const v = t[3 * k + j];
+                    if (seen.has(v)) continue;
+                    seen.add(v);
+                    error = Math.max(error, Math.abs(primitiveDistance(prim, vertex(mesh, v))));
+                }
+        }
+        const area = r.tris.reduce((a, k) => a + mesh.areas[k], 0);
+        return { id, triangles: [...r.tris], area, primitive: prim, error, borders: [] };
+    });
+    const fm = prepareMesh(mesh);
+    const borders = new Map<number, Border>();
+    for (let k = 0; k < mesh.areas.length; k++) {
+        for (let e = 0; e < 3; e++) {
+            const u = fm.neighbours[3 * k + e];
+            if (u < 0) continue;
+            const [a, b] = [regionOf[k], regionOf[u]];
+            if (a === b || a < 0 || b < 0) continue;
+            const va = t[3 * k + e];
+            const vb = t[3 * k + ((e + 1) % 3)];
+            const pa = vertex(mesh, va);
+            const len = Math.hypot(...sub(vertex(mesh, vb), pa));
+            const n1 = normalOf(mesh, k);
+            const angle = Math.acos(Math.max(-1, Math.min(1, dot(n1, normalOf(mesh, u)))));
+            let far = t[3 * u];
+            for (let j = 0; j < 3; j++) if (t[3 * u + j] !== va && t[3 * u + j] !== vb) far = t[3 * u + j];
+            const convex = dot(n1, sub(vertex(mesh, far), pa)) < 0 ? len : 0;
+            const key = a * regions.length + b;
+            const entry = borders.get(key);
+            if (entry === undefined) {
+                const border: Border = { other: b, length: len, angle: angle * len, convex };
+                borders.set(key, border);
+                out[a].borders.push(border);
+            } else {
+                entry.length += len;
+                entry.angle += angle * len;
+                entry.convex += convex;
+            }
+        }
+    }
+    for (const s of out)
+        for (const b of s.borders) {
+            b.angle /= Math.max(b.length, 1e-12);
+            b.convex /= Math.max(b.length, 1e-12);
+        }
+    return out;
 }
 
 /** `segmentMesh`'s work, yielding between steps of its loops (a chance to pause, nothing more). */
@@ -878,53 +891,6 @@ export function revolutionAxes(normals: readonly Vec3[], centres: readonly Vec3[
     return out;
 }
 
-/** Eigenvalues and vectors of a symmetric n × n matrix (cyclic Jacobi), smallest first. */
-export function jacobiEigen(m: readonly (readonly number[])[]): { values: number[]; vectors: number[][] } {
-    const n = m.length;
-    const a = m.map((row) => [...row]);
-    const v: number[][] = Array.from({ length: n }, (_, i) =>
-        Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)),
-    );
-    for (let sweep = 0; sweep < 60; sweep++) {
-        let off = 0;
-        let diag = 0;
-        for (let p = 0; p < n; p++) {
-            diag += a[p][p] * a[p][p];
-            for (let q = p + 1; q < n; q++) off += a[p][q] * a[p][q];
-        }
-        if (off <= 1e-30 * Math.max(diag, 1e-300)) break;
-        for (let p = 0; p < n; p++) {
-            for (let q = p + 1; q < n; q++) {
-                if (Math.abs(a[p][q]) < 1e-300) continue;
-                const theta = (a[q][q] - a[p][p]) / (2 * a[p][q]);
-                const t = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
-                const c = 1 / Math.sqrt(t * t + 1);
-                const s = t * c;
-                for (let k = 0; k < n; k++) {
-                    const akp = a[k][p];
-                    const akq = a[k][q];
-                    a[k][p] = c * akp - s * akq;
-                    a[k][q] = s * akp + c * akq;
-                }
-                for (let k = 0; k < n; k++) {
-                    const apk = a[p][k];
-                    const aqk = a[q][k];
-                    a[p][k] = c * apk - s * aqk;
-                    a[q][k] = s * apk + c * aqk;
-                }
-                for (let k = 0; k < n; k++) {
-                    const vkp = v[k][p];
-                    const vkq = v[k][q];
-                    v[k][p] = c * vkp - s * vkq;
-                    v[k][q] = s * vkp + c * vkq;
-                }
-            }
-        }
-    }
-    const order = [...Array(n).keys()].sort((i, j) => a[i][i] - a[j][j]);
-    return { values: order.map((i) => a[i][i]), vectors: order.map((i) => v.map((row) => row[i])) };
-}
-
 /** Algebraic sphere through the points (|p|² = 2c·p + k), or undefined when degenerate. */
 export function sphereThrough(points: readonly Vec3[]): Primitive | undefined {
     if (points.length < 4) return undefined;
@@ -945,54 +911,6 @@ export function sphereThrough(points: readonly Vec3[]): Primitive | undefined {
     const r2 = x[3] + x[0] * x[0] + x[1] * x[1] + x[2] * x[2];
     if (!(r2 > 0)) return undefined;
     return { kind: "sphere", center: [x[0] + o[0], x[1] + o[1], x[2] + o[2]], radius: Math.sqrt(r2) };
-}
-
-/** The primitive's unit normal at (or nearest) `p`, away from its axis or centre (sign is not the material's). */
-export function surfaceNormal(prim: Primitive, p: Vec3): Vec3 {
-    switch (prim.kind) {
-        case "plane":
-            return prim.normal;
-        case "cylinder": {
-            const d = sub(p, prim.point);
-            const h = dot(d, prim.axis);
-            return normalize([d[0] - h * prim.axis[0], d[1] - h * prim.axis[1], d[2] - h * prim.axis[2]]);
-        }
-        case "cone": {
-            const d = sub(p, prim.apex);
-            const h = dot(d, prim.axis);
-            const radial = normalize([
-                d[0] - h * prim.axis[0],
-                d[1] - h * prim.axis[1],
-                d[2] - h * prim.axis[2],
-            ]);
-            const c = Math.cos(prim.angle);
-            const s = Math.sin(prim.angle);
-            return normalize([
-                radial[0] * c - prim.axis[0] * s,
-                radial[1] * c - prim.axis[1] * s,
-                radial[2] * c - prim.axis[2] * s,
-            ]);
-        }
-        case "sphere":
-            return normalize(sub(p, prim.center));
-        case "torus": {
-            const d = sub(p, prim.center);
-            const h = dot(d, prim.axis);
-            const radial = normalize([
-                d[0] - h * prim.axis[0],
-                d[1] - h * prim.axis[1],
-                d[2] - h * prim.axis[2],
-            ]);
-            const ring: Vec3 = [
-                prim.center[0] + radial[0] * prim.major,
-                prim.center[1] + radial[1] * prim.major,
-                prim.center[2] + radial[2] * prim.major,
-            ];
-            return normalize(sub(p, ring));
-        }
-        case "free":
-            return [0, 0, 1];
-    }
 }
 
 /** A one-line description of a segment, for the diagnostics. */

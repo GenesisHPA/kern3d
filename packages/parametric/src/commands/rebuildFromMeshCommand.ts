@@ -7,10 +7,12 @@ import {
     I18n,
     type IApplication,
     type ICommand,
+    type IDocument,
     type INode,
     type IProgress,
     PubSub,
     runWithProgress,
+    type ShapeNode,
     subProgress,
     Transaction,
 } from "@chili3d/core";
@@ -19,9 +21,35 @@ import { rebuildPart } from "../stlRebuild/rebuild";
 import { sourceTriangles } from "../stlRebuild/sourceMesh";
 import { trianglesOf } from "../stlRebuild/verify";
 import { importedOnlyRefusal, pickImportedOnly } from "./eligiblePick";
+import { buildExactBodies } from "./exactSurfacesCommand";
 
 /** A rebuild further off the part than this is not kept: it would mislead more than help. */
 export const KEEP_BELOW = 0.05;
+
+/**
+ * Past this share of the surface missed, the features describe the part poorly — a styled or
+ * organic part, a scan — and a body of exact faces (`ExactSurfacesCommand`) is offered instead.
+ */
+export const OFFER_EXACT_ABOVE = 0.1;
+
+/** Asks whether to build exact-surface bodies of the parts the features missed; builds them on yes. */
+function offerExact(document: IDocument, poor: readonly { node: ShapeNode; off: number }[]): void {
+    const worst = Math.max(...poor.map((p) => p.off)) * 100;
+    const content = globalThis.document.createElement("div");
+    content.textContent = I18n.translate("toast.rebuildFromMesh.offerExact{0}", worst.toFixed(0));
+    content.style.maxWidth = "420px";
+    PubSub.default.pub("showDialog", "command.modify.exactSurfaces", content, [
+        {
+            content: "common.confirm",
+            onclick: () => {
+                // the rebuilt bodies hid the sources: the exact body is built from the source again
+                const sources = poor.map((p) => p.node).filter((n) => n.parent !== undefined);
+                if (sources.length > 0) void buildExactBodies(document, sources, 1);
+            },
+        },
+        { content: "common.cancel", onclick: () => {} },
+    ]);
+}
 
 /** A body this works on: imported (an STL's or a STEP's solid) and not built on yet. */
 function rebuildable(node: INode): node is ParametricBodyNode | EditableShapeNode {
@@ -47,6 +75,8 @@ export class RebuildFromMeshCommand implements ICommand {
         void runWithProgress(async (progress) => {
             const kept: number[] = [];
             const dropped: number[] = [];
+            /** The parts whose rebuilt surface misses the mesh badly, with the share it misses. */
+            const poor: { node: ParametricBodyNode | EditableShapeNode; off: number }[] = [];
             await Transaction.executeAsync(document, "modify.rebuildFromMesh", async () => {
                 for (const [index, node] of nodes.entries()) {
                     progress.throwIfCancelled();
@@ -74,6 +104,8 @@ export class RebuildFromMeshCommand implements ICommand {
                     const report = await rebuildPart(document, triangles, shape, node.name, {
                         progress: named,
                     });
+                    if ((report.surfaceOff ?? 0) > OFFER_EXACT_ABOVE || report.ratio > KEEP_BELOW)
+                        poor.push({ node, off: report.surfaceOff ?? 1 });
                     const model = report.model;
                     if (model === undefined) {
                         dropped.push(1);
@@ -106,6 +138,7 @@ export class RebuildFromMeshCommand implements ICommand {
                 const best = Math.min(...dropped) * 100;
                 PubSub.default.pub("showToast", "toast.rebuildFromMesh.failed{0}", best.toFixed(1));
             }
+            if (poor.length > 0) offerExact(document, poor);
         }, "command.modify.rebuildFromMesh");
     }
 }

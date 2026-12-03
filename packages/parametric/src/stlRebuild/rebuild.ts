@@ -70,6 +70,8 @@ export interface RebuildOptions {
     readonly sharpRounds?: boolean;
     /** Progress window and «Отмена» (the command's); none in the tests. */
     readonly progress?: IProgress;
+    /** The mesh split by the planar-cluster algorithm before stage 39 (a corpus comparison). */
+    readonly legacySegments?: boolean;
 }
 
 /**
@@ -259,10 +261,16 @@ export async function rebuildPart(
     const segments: Segment[] | undefined =
         options.sharpRounds !== true && options.off?.includes("holes")
             ? undefined
-            : await segmentMeshAsync(mesh, tol, async () => {
-                  progress.throwIfCancelled();
-                  await progress.report(0.02);
-              });
+            : await segmentMeshAsync(
+                  mesh,
+                  tol,
+                  async () => {
+                      progress.throwIfCancelled();
+                      await progress.report(0.02);
+                  },
+                  100,
+                  { legacy: options.legacySegments },
+              );
     await progress.report(0.03);
     progress.throwIfCancelled();
     /** The frames already built without pieces. */

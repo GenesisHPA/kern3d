@@ -241,6 +241,7 @@ describe("ParametricRibbonProfiles", () => {
             "modify.makeEditable",
             "modify.recoverCylinders",
             "modify.rebuildFromMesh",
+            "modify.exactSurfaces",
             "feature.fuse",
             "feature.cut",
             "feature.common",
