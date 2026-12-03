@@ -77,6 +77,7 @@ export function parseOperation(raw: any): CamOperation | undefined {
         finishPasses: opt(raw.finishPasses),
         floorAllowance: opt(raw.floorAllowance),
         springPass: raw.springPass === true ? true : undefined,
+        adaptive: raw.adaptive === true ? true : undefined,
         startDepth: opt(raw.startDepth),
         alongY: raw.alongY === true ? true : undefined,
         finishOnly: raw.finishOnly === true ? true : undefined,

@@ -111,7 +111,7 @@ describe("cam toolpaths", () => {
             const words = Object.fromEntries(
                 [...line.matchAll(/([XYZ])(-?[\d.]+)/g)].map((w) => [w[1], Number(w[2])]),
             );
-            const to = { X: words.X ?? at.X, Y: words.Y ?? at.Y, Z: words.Z ?? at.Z };
+            const to = { X: words["X"] ?? at.X, Y: words["Y"] ?? at.Y, Z: words["Z"] ?? at.Z };
             const still = to.X === at.X && to.Y === at.Y && to.Z === at.Z;
             // (the safe height after the spindle stops is written whatever)
             if (line !== "G0 Z5") expect(still).toBe(false);

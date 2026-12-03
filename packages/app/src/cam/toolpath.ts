@@ -1,6 +1,7 @@
 // Part of the Kern3D project (based on Chili3D), under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
+import { type AdaptivePlan, adaptivePlan } from "./adaptive";
 import { type CamTool, isKnife, knifeOf } from "./camTools";
 import { knifeCanDo, knifeLineMoves, knifeRingMoves } from "./dragKnife";
 import {
@@ -91,6 +92,12 @@ export interface CamOperation {
     lead?: number;
     /** Pocket: «dogbone» notches in inside corners so a square part fits (CNC joinery). */
     dogbones?: boolean;
+    /**
+     * Pocket roughing: adaptive clearing (`adaptive.ts`) instead of rings — a helix in, then
+     * arcs that never take more than the step-over across (no full-width cut in a corner, no
+     * slot); an area it cannot plan (too narrow) is still cut ring by ring.
+     */
+    adaptive?: boolean;
     /** The shape (job.shapes) the geometry came from. */
     shapeId?: string;
     /**
@@ -712,6 +719,11 @@ export function operationMoves(
             }
         });
         const area = left.splice(bi, 1)[0];
+        // adaptive clearing: planned once for the area, cut the same at every level
+        const plan =
+            op.adaptive && !finish?.only
+                ? adaptivePlan(area, radius, c.stepOver, { climb: op.climb })
+                : undefined;
         const rounds: Pt[][][] = [];
         // each ring shrunk from the area itself (shrinking by a and then b is shrinking by a + b):
         // shrunk from the ring before, it inherits all of that one's vertices and its round joins
@@ -759,6 +771,10 @@ export function operationMoves(
             // finishing only: the floor taken from where the roughing stopped
             const from = i === 0 ? areaFirst : areaClearing[i - 1];
             path.feedScale = i < extra ? Math.min(1, tool.feed / Math.max(1, c.feed)) : 1;
+            if (plan) {
+                adaptiveLevel(path, plan, level, from, op.climb);
+                return;
+            }
             if (slotFirst) {
                 const steps = levelsFrom(-from, -level, Math.max(0.05, tool.stepDown)).map((z) => z);
                 const scale = path.feedScale;
@@ -817,6 +833,50 @@ export function operationMoves(
                 } else cutRing(path, ring, finish.levels, { ramp: false, from: -op.depth });
             }
     return path.moves;
+}
+
+/**
+ * One level of an adaptive plan: down at the helix's start to where the material begins, the
+ * helix down to the level (as gentle as a ramp) and once round at it, then the plan's passes —
+ * each reached at depth over cleared ground, by a hop just over the level above (the same plan
+ * cleared it) or over the top — at the share of the feed each cut is given.
+ */
+function adaptiveLevel(path: Path, plan: AdaptivePlan, level: number, from: number, climb: boolean) {
+    const e = plan.entry;
+    const s = { x: e.x + e.r, y: e.y };
+    path.approach(s);
+    path.down(s.x, s.y, from);
+    const turn = 2 * Math.PI * e.r;
+    const perTurn = Math.max(0.05, turn * Math.tan((RAMP_DEG * Math.PI) / 180));
+    // whole turns: the helix and the round after it end where the first pass starts
+    const turns = Math.max(1, Math.ceil((from - level) / perTurn - 1e-9));
+    const n = turns * 36;
+    // climbing: anticlockwise (the material outside on the cutter's right); then once round flat
+    const way = climb ? 1 : -1;
+    for (let k = 1; k <= n + 36; k++) {
+        const a = (way * 2 * Math.PI * k) / 36;
+        const z = k <= n ? from + ((level - from) * k) / n : level;
+        path.push("feed", e.x + e.r * Math.cos(a), e.y + e.r * Math.sin(a), z);
+    }
+    for (const pass of plan.passes) {
+        const p0 = pass.pts[0];
+        const at = path.last();
+        if (pass.link === "down") path.push("feed", p0.x, p0.y, level);
+        else {
+            if (pass.link === "hop" && at) {
+                const z = Math.min(path.h.safeZ, from + path.h.clearance);
+                path.push("rapid", at.x, at.y, z);
+                path.push("rapid", p0.x, p0.y, z);
+            } else path.approach(p0);
+            path.down(p0.x, p0.y, level);
+        }
+        for (let i = 1; i < pass.pts.length; i++) {
+            path.feedScale = pass.feed[i - 1];
+            path.push("feed", pass.pts[i].x, pass.pts[i].y, level);
+        }
+        path.feedScale = 1;
+    }
+    path.retract();
 }
 
 /**
