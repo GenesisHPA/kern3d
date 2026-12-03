@@ -85,6 +85,30 @@ export function adaptivePlan(
     opts: AdaptiveOptions,
 ): AdaptivePlan | undefined {
     if (centres.length === 0 || radius <= 0 || stepOver <= 0) return undefined;
+    // the editor asks again on every change of the job: the same area, cutter and step — the
+    // same plan (a large one takes seconds)
+    const key = JSON.stringify([centres, radius, stepOver, opts.climb, opts.step, opts.cell]);
+    if (cache.has(key)) {
+        const hit = cache.get(key);
+        cache.delete(key);
+        cache.set(key, hit);
+        return hit;
+    }
+    const plan = planOf(centres, radius, stepOver, opts);
+    cache.set(key, plan);
+    if (cache.size > CACHE) cache.delete(cache.keys().next().value as string);
+    return plan;
+}
+
+const CACHE = 24;
+const cache = new Map<string, AdaptivePlan | undefined>();
+
+function planOf(
+    centres: readonly Pt[][],
+    radius: number,
+    stepOver: number,
+    opts: AdaptiveOptions,
+): AdaptivePlan | undefined {
     const D = radius * 2;
     const entry = deepest(centres);
     if (!entry) return undefined;
