@@ -772,7 +772,7 @@ export function operationMoves(
             const from = i === 0 ? areaFirst : areaClearing[i - 1];
             path.feedScale = i < extra ? Math.min(1, tool.feed / Math.max(1, c.feed)) : 1;
             if (plan) {
-                adaptiveLevel(path, plan, level, from, op.climb);
+                adaptiveLevel(path, plan, level, from, op.climb, tool.diameter);
                 return;
             }
             if (slotFirst) {
@@ -835,13 +835,24 @@ export function operationMoves(
     return path.moves;
 }
 
+/** How far off the floor an adaptive plan's long links over cleared ground go at rapid, mm. */
+const LINK_LIFT = 0.2;
+
 /**
  * One level of an adaptive plan: down at the helix's start to where the material begins, the
  * helix down to the level (as gentle as a ramp) and once round at it, then the plan's passes —
- * each reached at depth over cleared ground, by a hop just over the level above (the same plan
- * cleared it) or over the top — at the share of the feed each cut is given.
+ * each reached at depth over cleared ground (a long way at rapid, a hair off the floor), by a hop
+ * just over the level above (the same plan cleared it) or over the top — at the share of the
+ * feed each cut is given.
  */
-function adaptiveLevel(path: Path, plan: AdaptivePlan, level: number, from: number, climb: boolean) {
+function adaptiveLevel(
+    path: Path,
+    plan: AdaptivePlan,
+    level: number,
+    from: number,
+    climb: boolean,
+    diameter: number,
+) {
     const e = plan.entry;
     const s = { x: e.x + e.r, y: e.y };
     path.approach(s);
@@ -861,7 +872,15 @@ function adaptiveLevel(path: Path, plan: AdaptivePlan, level: number, from: numb
     for (const pass of plan.passes) {
         const p0 = pass.pts[0];
         const at = path.last();
-        if (pass.link === "down") path.push("feed", p0.x, p0.y, level);
+        const far = at !== undefined && Math.hypot(p0.x - at.x, p0.y - at.y) > 2 * diameter;
+        if (pass.link === "down" && far && at) {
+            // a long way back over ground this level has cleared (the plan checked the cutter's
+            // whole width along it): at rapid, a hair off the floor
+            const z = Math.min(from, level + LINK_LIFT);
+            path.push("rapid", at.x, at.y, z);
+            path.push("rapid", p0.x, p0.y, z);
+            path.push("plunge", p0.x, p0.y, level);
+        } else if (pass.link === "down") path.push("feed", p0.x, p0.y, level);
         else {
             if (pass.link === "hop" && at) {
                 const z = Math.min(path.h.safeZ, from + path.h.clearance);

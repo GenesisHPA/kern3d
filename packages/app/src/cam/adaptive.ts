@@ -66,8 +66,9 @@ const TURNS = Array.from({ length: 15 }, (_, k) => -150 + k * 15);
 /** Steps in a row that cut nothing before a walk ends (rounding a corner of the material). */
 const IDLE = 4;
 /** A load this many times the step-over is never cut; over 1 (the walls' round) slower. */
-const OVERLOAD = 4;
-const MIN_FEED = 0.25;
+const OVERLOAD = 10;
+/** The walls' round never slower than this share of the feed. */
+const MIN_FEED = 0.15;
 /** The share of the material within reach a plan may leave (else rings are the way). */
 const REST = 0.01;
 const BLOCK = 32;
