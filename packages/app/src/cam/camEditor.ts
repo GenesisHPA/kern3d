@@ -376,14 +376,14 @@ export class MillEditor {
      * «Распознать деталь»: the body read as a 2.5D part — the stock set round it, a pocket per
      * level (each from the one above), the holes through, the outline cut out with tabs.
      */
-    private readPart(bodyId: string, setup: "single" | "A" | "B" = "single") {
+    private readPart(bodyId: string, setup: "single" | "A" | "B" = "single", adaptive = false) {
         const mesh = this.bodyMesh(bodyId, setup === "B");
         const reading = mesh && readSolid(mesh);
         if (!mesh || !reading) {
             PubSub.default.pub("showToast", "mill.modelEmpty" as never);
             return;
         }
-        const made = jobFromSolid(reading, this.data.tools, 8, { setup });
+        const made = jobFromSolid(reading, this.data.tools, 8, { setup, adaptive });
         this.data.stock = made.stock;
         this.data.model = { bodyId, shift: made.shift, flip: setup === "B" ? true : undefined };
         for (const op of made.operations) this.data.operations.push({ ...op, id: Id.generate() });
@@ -552,6 +552,7 @@ export class MillEditor {
             let body = bodies[0].id;
             let view: ModelView = "top";
             let setup: "single" | "A" | "B" = "single";
+            let adaptive = false;
             out.push(
                 el(
                     "div",
@@ -581,8 +582,12 @@ export class MillEditor {
                         setup,
                         (v) => (setup = v),
                     ),
-                    button("mill.fromSolid", () => this.readPart(body, setup)),
+                    button("mill.fromSolid", () => this.readPart(body, setup, adaptive)),
                     button("mill.fromModel", () => this.addFromModel(body, view)),
+                ),
+                row(
+                    "mill.fromSolid.adaptive",
+                    checkbox(adaptive, (v) => (adaptive = v)),
                 ),
             );
         }
@@ -891,6 +896,15 @@ export class MillEditor {
                     checkbox(op.climb, (v) => edit(() => (op.climb = v))),
                 ),
             );
+        // a pocket's roughing: adaptive clearing instead of rings (a finishing has none)
+        if (!knife && op.kind === "pocket" && op.finishOnly !== true) {
+            const adaptive = row(
+                "mill.adaptive",
+                checkbox(op.adaptive === true, (v) => edit(() => (op.adaptive = v || undefined))),
+            );
+            adaptive.title = t("mill.adaptive.hint");
+            rows.push(adaptive);
+        }
         if (knife && op.kind === "profile")
             rows.push(
                 row(

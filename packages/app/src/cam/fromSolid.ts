@@ -462,6 +462,11 @@ export function jobFromSolid(
          * in steps. Undefined — steps (the ball's rows still leave places uncut on some parts).
          */
         rounds?: "auto" | "steps" | "ball";
+        /**
+         * The pockets' roughing (each level's, the windows', the smaller cutter's rest) by
+         * adaptive clearing instead of rings (`CamOperation.adaptive`). Undefined — rings.
+         */
+        adaptive?: boolean;
     } = {},
 ): MadeJob {
     const face = Math.max(0, opts.face ?? 0.5);
@@ -482,6 +487,7 @@ export function jobFromSolid(
         };
     };
     const setup = opts.setup ?? "single";
+    const adaptive = opts.adaptive === true ? { adaptive: true } : {};
     // the stock's top: the part's top plus what the facing takes
     const topZ = r.max[2] + face;
     const shift: [number, number, number] = [margin - r.min[0], margin - r.min[1], -topZ];
@@ -693,6 +699,7 @@ export function jobFromSolid(
             kind: "pocket",
             toolId: tool.id,
             ...fast(tool),
+            ...adaptive,
             // short of the floor by its allowance, the walls by theirs
             depth: Math.max(0.05, depth - ALLOW),
             startDepth: start,
@@ -761,6 +768,7 @@ export function jobFromSolid(
                 name: `Уровень −${fmt(depth)}: доработка фрезой ⌀${fmt(small.diameter)}`,
                 kind: "pocket",
                 toolId: small.id,
+                ...adaptive,
                 depth: Math.max(0.05, depth - ALLOW),
                 startDepth: start,
                 rings: restRings,
@@ -802,6 +810,7 @@ export function jobFromSolid(
             kind: "pocket",
             toolId: tool.id,
             ...fast(tool),
+            ...adaptive,
             depth: thick + 0.3,
             startDepth: at > 0 ? at : undefined,
             rings: move([h]),

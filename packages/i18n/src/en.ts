@@ -1592,6 +1592,10 @@ export default {
         "mill.startDepth": "Start at depth, mm",
         "mill.floorAllowance": "Floor allowance, mm",
         "mill.springPass": "Spring pass (the last pass again)",
+        "mill.adaptive": "Adaptive clearing (an even load on the cutter)",
+        "mill.adaptive.hint":
+            "A helix in, then arcs: the cutter never takes more than the step-over across — no full-width cut in a corner, no slot. Links over cleared ground stay down. Places too narrow for the helix are cut ring by ring as usual",
+        "mill.fromSolid.adaptive": "Pockets roughed adaptively",
         "mill.tabs.count": "Tabs",
         "mill.tabs.width": "Length, mm",
         "mill.tabs.height": "Height, mm",

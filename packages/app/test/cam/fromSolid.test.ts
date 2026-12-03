@@ -90,6 +90,25 @@ describe("a part read from a solid", () => {
         expect(fin.length).toBeLessThan(cutting.length);
     });
 
+    test("adaptive roughing on request: the pockets' roughing only, the finishing as before", () => {
+        const tools = defaultTools().filter((t) => t.kind === "flat" && t.diameter === 6);
+        const rings = jobFromSolid(readSolid(plate)!, tools, 8, { face: 0 });
+        const j = jobFromSolid(readSolid(plate)!, tools, 8, { face: 0, adaptive: true });
+        expect(rings.operations.some((o) => o.adaptive)).toBe(false);
+        expect(j.operations.map((o) => o.adaptive === true)).toEqual([true, true, false, false, false]);
+        // the same job otherwise
+        expect(j.operations.map((o) => ({ ...o, adaptive: undefined }))).toEqual(
+            rings.operations.map((o) => ({ ...o, adaptive: undefined })),
+        );
+        // its roughing is cut adaptively: a helix down to each level, not a plunge
+        const r1 = { ...j.operations[0], id: "a" };
+        const tool = tools.find((t) => t.id === r1.toolId)!;
+        const moves = operationMoves(r1, tool, { safeZ: 5, clearance: 1 });
+        const ringMoves = operationMoves({ ...r1, adaptive: undefined }, tool, { safeZ: 5, clearance: 1 });
+        expect(moves).not.toEqual(ringMoves);
+        expect(Math.min(...moves.map((m) => m.z))).toBeCloseTo(-3.8, 6);
+    });
+
     test("a circle is known with its size", () => {
         const ring = Array.from({ length: 32 }, (_, i) => ({
             x: 5 + 1.5 * Math.cos((i / 32) * Math.PI * 2),
