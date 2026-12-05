@@ -154,13 +154,96 @@
     min-height: 8px;
 }
 
+/* the work area and the view's buttons over its right edge */
+.viewport {
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+}
+
 .canvas {
     flex: 1 1 auto;
     min-width: 0;
+    width: 100%;
+    height: 100%;
     background-color: #5c6370;
     cursor: default;
     touch-action: none;
     user-select: none;
+}
+
+.zoomBar {
+    position: absolute;
+    top: 50%;
+    right: 10px;
+    transform: translateY(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    background-color: var(--panel-background-color);
+    box-shadow: 0 2px 8px rgb(0 0 0 / 0.3);
+    touch-action: manipulation;
+    user-select: none;
+    z-index: 1;
+}
+
+.zoomButton {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--foreground-color);
+    cursor: pointer;
+    transition: background-color 0.12s;
+}
+
+.zoomButton:hover {
+    background-color: var(--hover-background-color);
+    border-color: var(--border-color);
+}
+
+.zoomButton:active {
+    background-color: var(--primary-color);
+    color: var(--title-checked, #fff);
+}
+
+.zoomButton svg {
+    pointer-events: none;
+}
+
+.zoomLevel {
+    min-width: 38px;
+    padding: 2px 0;
+    font-size: 11px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    opacity: 0.85;
+}
+
+.zoomSeparator {
+    width: 26px;
+    height: 1px;
+    margin: 3px 0;
+    background-color: var(--border-color);
+}
+
+@media (pointer: coarse) {
+    .zoomButton {
+        width: 44px;
+        height: 44px;
+    }
 }
 
 .panel {

@@ -97,6 +97,13 @@ export class BeamAnimation {
         };
     }
 
+    /** The view's scale, mm per screen pixel: the point keeps its size on screen at any zoom. */
+    setScale(mmPerPixel: number) {
+        if (!(mmPerPixel > 0)) return;
+        this.halo.setAttribute("r", (7 * mmPerPixel).toPrecision(4));
+        this.core.setAttribute("r", (2.6 * mmPerPixel).toPrecision(4));
+    }
+
     get active(): boolean {
         return this.root.getAttribute("display") !== "none";
     }

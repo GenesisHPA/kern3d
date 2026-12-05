@@ -20,12 +20,22 @@ import { exportEzd } from "./ezdExport";
 import { importEzd } from "./ezdImport";
 import { framePaths } from "./framePaths";
 import { bodyOutline, drawingSheet, faceOutline, type ModelView } from "./fromModel";
-import { type Affine, apply, type Bounds, invert, type LaserPath, maxScale, type Pt } from "./geometry";
+import {
+    type Affine,
+    apply,
+    type Bounds,
+    invert,
+    isEmpty,
+    type LaserPath,
+    maxScale,
+    type Pt,
+} from "./geometry";
 import { DEFAULT_STITCH_TOLERANCE, stitchPaths } from "./hatch";
 import { hatchTogether } from "./hatchGroup";
 import { BeamAnimation, type BeamProgress } from "./laserBeam";
 import {
     defaultOperation,
+    jobBounds,
     type LaserJobData,
     type LaserObject,
     type LaserVectorObject,
@@ -57,6 +67,22 @@ import { LaserMachine } from "./laserMachine";
 import { LaserNode } from "./laserNode";
 import { LaserOutput } from "./laserOutput";
 import { button, el, t } from "./laserUi";
+import {
+    DRAWING_MARGIN,
+    fitBounds,
+    gridSteps,
+    isSmallDrawing,
+    limitFactor,
+    PinchTracker,
+    rulerStep,
+    type ViewBox,
+    visibleBounds,
+    WHEEL_STEP,
+    ZOOM_STEP,
+    ZoomBar,
+    zoomBox,
+    zoomPercent,
+} from "./laserZoom";
 import { bedRect, loadMachineProfile, type MachineProfile, saveMachineProfile } from "./machineProfile";
 import { matrixCells, steps, type TestMatrixSpec } from "./materials";
 import {
@@ -98,6 +124,11 @@ import { defaultSerial, hasVariables, serialsPerMarking, setCurrentSerial } from
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
+/** A coordinate for an SVG attribute: at most four decimals. */
+function fixed(v: number): string {
+    return String(Math.round(v * 1e4) / 1e4);
+}
+
 function svgElement<K extends keyof SVGElementTagNameMap>(
     tag: K,
     attributes: Record<string, string | number> = {},
@@ -122,13 +153,6 @@ function pathData(paths: readonly LaserPath[]): string {
 
 function matrixAttribute(m: Affine): string {
     return `matrix(${m.map((v) => Number(v.toFixed(6))).join(" ")})`;
-}
-
-interface ViewBox {
-    x: number;
-    y: number;
-    w: number;
-    h: number;
 }
 
 type Drag =
@@ -240,6 +264,14 @@ export class LaserEditor {
     }
     profile: MachineProfile = loadMachineProfile();
     private viewBox: ViewBox = { x: 0, y: 0, w: 400, h: 400 };
+    /** The work area with the view's buttons at its right edge. */
+    private readonly viewport: HTMLElement;
+    private readonly zoomBar: ZoomBar;
+    /** Two fingers on the work area zoom and pan it. */
+    private readonly pinch = new PinchTracker();
+    /** The grid and the rulers' figures, drawn again for what the view shows. */
+    private readonly gridGroup: SVGGElement;
+    private gridFrame = 0;
     private drag: Drag | undefined;
     private fitted = false;
     /** The drawing tool, kept after a figure when its button was double-clicked. */
@@ -272,6 +304,7 @@ export class LaserEditor {
         this.svg = svgElement("svg", { class: style.canvas });
         this.world = svgElement("g");
         this.bedGroup = svgElement("g");
+        this.gridGroup = svgElement("g", { "pointer-events": "none" });
         this.objectsGroup = svgElement("g");
         this.previewGroup = svgElement("g", { "pointer-events": "none" });
         this.overlayGroup = svgElement("g");
@@ -290,6 +323,13 @@ export class LaserEditor {
             () => this.toggleSnap(),
         );
         this.svg.append(this.world);
+        this.zoomBar = new ZoomBar({
+            zoomIn: () => this.zoomBy(1 / ZOOM_STEP),
+            zoomOut: () => this.zoomBy(ZOOM_STEP),
+            fitDrawing: () => this.fitDrawing(),
+            fitAll: () => this.fit(),
+        });
+        this.viewport = el("div", { className: style.viewport }, this.svg, this.zoomBar.element);
         this.statusText = el("span");
         this.statusPosition = el("span");
         this.beam = new BeamAnimation(this.world, (p) => this.showBeamProgress(p));
@@ -345,7 +385,7 @@ export class LaserEditor {
                 "div",
                 { className: style.body },
                 this.createPalette(),
-                this.svg,
+                this.viewport,
                 el("div", { className: style.panel }, this.panelTabs, this.panelBody),
             ),
             el("div", { className: style.status }, this.statusText, this.statusPosition),
@@ -362,6 +402,7 @@ export class LaserEditor {
         this.svg.addEventListener("pointerdown", this.onPointerDown);
         this.svg.addEventListener("pointermove", this.onPointerMove);
         this.svg.addEventListener("pointerup", this.onPointerUp);
+        this.svg.addEventListener("pointercancel", this.onPointerCancel);
         this.svg.addEventListener("dblclick", this.onDoubleClick);
         this.svg.addEventListener("wheel", this.onWheel, { passive: false });
         this.svg.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -381,7 +422,8 @@ export class LaserEditor {
         this.updateJobPicker();
         if (!this.fitted) {
             this.fitted = true;
-            this.fit();
+            // a small drawing opens zoomed to it: on the whole field it would be a speck
+            if (!this.fitSmallDrawing(this.data.objects)) this.fit();
         }
         (this.dialog.firstElementChild as HTMLElement).focus();
     }
@@ -603,6 +645,7 @@ export class LaserEditor {
             sourceHeight: h,
             op: defaultOperation("line"),
         });
+        this.fitSmallDrawing(this.selectedObjects());
     }
 
     private async importSvgFile() {
@@ -638,7 +681,7 @@ export class LaserEditor {
             this.chosen = placed.objects.map((o) => o.id);
             this.commit();
             this.render();
-            this.fit();
+            if (!this.fitSmallDrawing(placed.objects)) this.fit();
             const notes = ezdWarnings(imported.warnings);
             const summary = t("laser.ezd.imported", placed.objects.length, file.fileName);
             this.setStatus(notes === "" ? summary : `${summary}. ${notes}`);
@@ -697,6 +740,7 @@ export class LaserEditor {
                 pixelHeight: image.naturalHeight,
                 op: defaultOperation("image"),
             });
+            this.fitSmallDrawing(this.selectedObjects());
         }
     }
 
@@ -1032,7 +1076,7 @@ export class LaserEditor {
         ]);
         view.element.classList.add(style.view3dDocked);
         this.view3d = view;
-        this.svg.after(view.element);
+        this.viewport.after(view.element);
         void this.refresh3d();
     }
 
@@ -1206,22 +1250,6 @@ export class LaserEditor {
                 "vector-effect": "non-scaling-stroke",
                 fill: "none",
             });
-        const minor = line("#e9ecef");
-        const major = line("#ced4da");
-        let dMinor = "";
-        let dMajor = "";
-        for (let x = Math.ceil(b.minX / 10) * 10; x <= b.maxX; x += 10) {
-            if (x === b.minX || x === b.maxX) continue;
-            if (x % 50 === 0) dMajor += `M${x} ${b.minY}V${b.maxY}`;
-            else dMinor += `M${x} ${b.minY}V${b.maxY}`;
-        }
-        for (let y = Math.ceil(b.minY / 10) * 10; y <= b.maxY; y += 10) {
-            if (y === b.minY || y === b.maxY) continue;
-            if (y % 50 === 0) dMajor += `M${b.minX} ${y}H${b.maxX}`;
-            else dMinor += `M${b.minX} ${y}H${b.maxX}`;
-        }
-        minor.setAttribute("d", dMinor);
-        major.setAttribute("d", dMajor);
         const arrow = Math.min(30, w / 4, h / 4);
         const axes = line("#1971c2", 2);
         axes.setAttribute(
@@ -1232,30 +1260,96 @@ export class LaserEditor {
         frame.setAttribute("stroke", "#343a40");
         frame.setAttribute("stroke-width", "1");
         frame.setAttribute("vector-effect", "non-scaling-stroke");
-        g.append(minor, major, frame, this.rulers(b), axes);
+        g.append(this.gridGroup, frame, axes);
         if (this.rotary) g.append(this.renderTurnMarks(b));
+        this.renderGrid();
     }
 
-    /** Figures every 50 mm outside the bottom and left edges, upright on screen. */
-    private rulers(b: Bounds): SVGGElement {
-        const g = svgElement("g", { fill: "#e9ecef", "font-family": "sans-serif" });
-        const size = Math.max(b.maxX - b.minX, b.maxY - b.minY) / 70;
-        g.setAttribute("font-size", String(size));
-        const text = (x: number, y: number, value: number, anchor: string) => {
+    /**
+     * The grid over the part of the bed in view, as fine as the scale allows (10 mm on the
+     * whole bed, down to 0.1 mm close up; the major lines darker), and the rulers' figures
+     * along the bed's bottom and left edges — kept inside the view when those edges are out of
+     * it, at a fixed size on screen.
+     */
+    private renderGrid() {
+        cancelAnimationFrame(this.gridFrame);
+        const b = this.bedBounds();
+        const v = visibleBounds(this.viewBox);
+        const px = this.pixel();
+        const { minor, major } = gridSteps(px);
+        const area = {
+            minX: Math.max(b.minX, v.minX),
+            maxX: Math.min(b.maxX, v.maxX),
+            minY: Math.max(b.minY, v.minY),
+            maxY: Math.min(b.maxY, v.maxY),
+        };
+        const lines = (step: number, skip: number) => {
+            let d = "";
+            if (area.minX > area.maxX || area.minY > area.maxY) return d;
+            const on = (x: number, s: number) => Math.abs(x / s - Math.round(x / s)) < 1e-6;
+            for (let k = Math.ceil(area.minX / step - 1e-9); k * step <= area.maxX + 1e-9; k++) {
+                const x = k * step;
+                if ((skip > 0 && on(x, skip)) || x <= b.minX || x >= b.maxX) continue;
+                d += `M${fixed(x)} ${fixed(area.minY)}V${fixed(area.maxY)}`;
+            }
+            for (let k = Math.ceil(area.minY / step - 1e-9); k * step <= area.maxY + 1e-9; k++) {
+                const y = k * step;
+                if ((skip > 0 && on(y, skip)) || y <= b.minY || y >= b.maxY) continue;
+                d += `M${fixed(area.minX)} ${fixed(y)}H${fixed(area.maxX)}`;
+            }
+            return d;
+        };
+        const path = (d: string, stroke: string) =>
+            svgElement("path", {
+                d,
+                stroke,
+                "stroke-width": 1,
+                "vector-effect": "non-scaling-stroke",
+                fill: "none",
+            });
+        this.gridGroup.replaceChildren(
+            path(lines(minor, major), "#e9ecef"),
+            path(lines(major, 0), "#ced4da"),
+            this.rulers(b, v, rulerStep(major, px), px),
+        );
+    }
+
+    /**
+     * The rulers' figures every `step` mm: below the bed's bottom edge and left of its left
+     * edge, or just inside the view when that edge is out of it (then dark, on the white bed);
+     * upright, 11 px on screen.
+     */
+    private rulers(b: Bounds, v: Bounds, step: number, px: number): SVGGElement {
+        const size = 11 * px;
+        const decimals = step < 1 ? 1 : 0;
+        const group = (inside: boolean) =>
+            svgElement("g", {
+                fill: inside ? "#868e96" : "#e9ecef",
+                "font-family": "sans-serif",
+                "font-size": fixed(size),
+            });
+        const text = (g: SVGGElement, x: number, y: number, value: number, anchor: string) => {
             const e = svgElement("text", {
-                x,
-                y: -y,
+                x: fixed(x),
+                y: fixed(-y),
                 transform: "scale(1 -1)",
                 "text-anchor": anchor,
                 "dominant-baseline": "middle",
             });
-            e.textContent = String(value);
+            e.textContent = value.toFixed(decimals);
             g.append(e);
         };
-        for (let x = Math.ceil(b.minX / 50) * 50; x <= b.maxX; x += 50)
-            text(x, b.minY - size * 1.2, x, "middle");
-        for (let y = Math.ceil(b.minY / 50) * 50; y <= b.maxY; y += 50)
-            text(b.minX - size * 0.6, y, y, "end");
+        const below = Math.max(b.minY - size * 1.1, v.minY + size * 0.9);
+        const left = Math.max(b.minX - size * 0.5, v.minX + size * 3);
+        const xs = group(below > b.minY);
+        const ys = group(left > b.minX);
+        const from = (lo: number) => Math.ceil(lo / step - 1e-9);
+        for (let k = from(Math.max(b.minX, v.minX)); k * step <= Math.min(b.maxX, v.maxX) + 1e-9; k++)
+            text(xs, k * step, below, k * step, "middle");
+        for (let k = from(Math.max(b.minY, v.minY)); k * step <= Math.min(b.maxY, v.maxY) + 1e-9; k++)
+            text(ys, left, k * step, k * step, "end");
+        const g = svgElement("g", {});
+        g.append(xs, ys);
         return g;
     }
 
@@ -1445,9 +1539,73 @@ export class LaserEditor {
         return apply(placement(o), { x: o.width / 2, y: o.height + 24 * this.pixel() });
     }
 
+    /**
+     * The view: what part of the bed the work area shows. The grid, the rulers, the handles
+     * and the beam's point follow its scale; the job never sees it.
+     */
     private setViewBox(box: ViewBox) {
         this.viewBox = box;
         this.svg.setAttribute("viewBox", `${box.x} ${box.y} ${box.w} ${box.h}`);
+        this.zoomBar.show(zoomPercent(this.wholeView().w, box.w));
+        this.beam.setScale(this.pixel());
+        cancelAnimationFrame(this.gridFrame);
+        this.gridFrame = requestAnimationFrame(() => this.renderGrid());
+    }
+
+    /** The work area's width / height (the bed's when it is not laid out yet). */
+    private aspect(): number {
+        const rect = this.svg.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) return rect.width / rect.height;
+        const b = this.bedBounds();
+        return (b.maxX - b.minX) / Math.max(1e-9, b.maxY - b.minY);
+    }
+
+    /** The view «Вписать всё» shows: the whole bed with room for the rulers. */
+    private wholeView(): ViewBox {
+        const b = this.bedBounds();
+        const width = b.maxX - b.minX;
+        const height = b.maxY - b.minY;
+        // room for the rulers below and to the left
+        const box = fitBounds(b, this.aspect(), 0.07);
+        return { ...box, x: box.x - width * 0.02, y: box.y + height * 0.02 };
+    }
+
+    /** Zooms by `factor` (above 1: out) round `p` (the view's centre when not given). */
+    private zoomBy(factor: number, p?: Pt) {
+        const box = this.viewBox;
+        const b = this.bedBounds();
+        const k = limitFactor(box, factor, Math.max(b.maxX - b.minX, b.maxY - b.minY));
+        if (k === 1) return;
+        const centre = p ?? { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+        this.setViewBox(zoomBox(box, centre, k));
+        this.renderOverlay();
+    }
+
+    /**
+     * «По рисунку»: the selection, or every object when nothing is selected, filling the view
+     * with a margin round it — a small drawing becomes readable. Nothing on the bed: the bed.
+     */
+    fitDrawing() {
+        const chosen = this.selectedObjects();
+        const objects = chosen.length > 0 ? chosen : this.data.objects.filter((o) => !o.hidden);
+        const b = jobBounds({ ...this.data, objects });
+        if (isEmpty(b)) {
+            this.fit();
+            return;
+        }
+        this.setViewBox(fitBounds(b, this.aspect(), DRAWING_MARGIN));
+        this.renderOverlay();
+    }
+
+    /** Zooms to `objects` when they are small against the bed; whether it did. */
+    private fitSmallDrawing(objects: readonly LaserObject[]): boolean {
+        const visible = objects.filter((o) => !o.hidden);
+        if (visible.length === 0) return false;
+        const b = jobBounds({ ...this.data, objects: visible });
+        if (isEmpty(b) || !isSmallDrawing(b, this.bedBounds())) return false;
+        this.setViewBox(fitBounds(b, this.aspect(), DRAWING_MARGIN));
+        this.renderOverlay();
+        return true;
     }
 
     /** Bed millimetres per screen pixel. */
@@ -1458,21 +1616,9 @@ export class LaserEditor {
             : 1;
     }
 
+    /** «Вписать всё»: the whole bed in the view. */
     fit() {
-        const b = this.bedBounds();
-        const width = b.maxX - b.minX;
-        const height = b.maxY - b.minY;
-        const rect = this.svg.getBoundingClientRect();
-        const aspect = rect.width > 0 && rect.height > 0 ? rect.width / rect.height : width / height;
-        // room for the rulers below and to the left
-        let w = width * 1.14;
-        let h = height * 1.14;
-        if (w / h < aspect) w = h * aspect;
-        else h = w / aspect;
-        // the world is flipped: bed y runs up, the screen's down
-        const cx = (b.minX + b.maxX) / 2 - width * 0.02;
-        const cy = -(b.minY + b.maxY) / 2 + height * 0.02;
-        this.setViewBox({ x: cx - w / 2, y: cy - h / 2, w, h });
+        this.setViewBox(this.wholeView());
         this.renderOverlay();
     }
 
@@ -2179,6 +2325,12 @@ ${t(hint)}`;
 
     private readonly onPointerDown = (e: PointerEvent) => {
         this.svg.setPointerCapture(e.pointerId);
+        // a second finger: the gesture is the view's — what the first one began is undone
+        if (this.pinch.down(e.pointerId, { x: e.clientX, y: e.clientY })) {
+            this.cancelGesture();
+            return;
+        }
+        if (this.pinch.active) return;
         if (e.button === 1 || e.button === 2) {
             this.drag = { kind: "pan", x: e.clientX, y: e.clientY, box: { ...this.viewBox } };
             return;
@@ -2257,6 +2409,10 @@ ${t(hint)}`;
     };
 
     private readonly onPointerMove = (e: PointerEvent) => {
+        if (this.pinch.active) {
+            this.pinchMove(e);
+            return;
+        }
         const p = this.bedPoint(e);
         this.statusPosition.textContent = `X ${p.x.toFixed(1)}  Y ${p.y.toFixed(1)}`;
         const drag = this.drag;
@@ -2303,8 +2459,67 @@ ${t(hint)}`;
         this.renderOverlay();
     };
 
-    private readonly onPointerUp = (e: PointerEvent) => {
+    private readonly onPointerCancel = (e: PointerEvent) => {
+        this.pinch.up(e.pointerId);
         if (this.svg.hasPointerCapture(e.pointerId)) this.svg.releasePointerCapture(e.pointerId);
+        this.cancelGesture();
+    };
+
+    /** Two fingers moved: zoom by their spread round their midpoint, pan with it. */
+    private pinchMove(e: PointerEvent) {
+        const step = this.pinch.move(e.pointerId, { x: e.clientX, y: e.clientY });
+        const ctm = this.svg.getScreenCTM();
+        if (step === undefined || ctm === null) return;
+        const k = this.pixel();
+        const box = this.viewBox;
+        const panned = { ...box, x: box.x - step.dx * k, y: box.y - step.dy * k };
+        const mid = new DOMPoint(step.mid.x, step.mid.y).matrixTransform(ctm.inverse());
+        const b = this.bedBounds();
+        const factor = limitFactor(panned, step.factor, Math.max(b.maxX - b.minX, b.maxY - b.minY));
+        // the midpoint in the panned view: shifted by the pan from where the old view had it
+        const p = { x: mid.x - step.dx * k, y: mid.y - step.dy * k };
+        this.setViewBox(zoomBox(panned, p, factor));
+        this.renderOverlay();
+    }
+
+    /**
+     * What a press began is dropped (a second finger came down, or the browser took the
+     * pointer): a moved, scaled or turned object goes back, a figure being drawn is let go.
+     */
+    private cancelGesture() {
+        const drag = this.drag;
+        this.drag = undefined;
+        if (drag?.kind === "move" || drag?.kind === "scale" || drag?.kind === "rotate") {
+            const o = this.data.objects.find((x) => x.id === drag.id);
+            if (o !== undefined) {
+                Object.assign(o, drag.origin);
+                this.updateObjectTransform(o);
+            }
+        } else if (
+            drag?.kind === "groupMove" ||
+            drag?.kind === "groupScale" ||
+            drag?.kind === "groupRotate"
+        ) {
+            drag.ids.forEach((id, i) => {
+                const o = this.data.objects.find((x) => x.id === id);
+                if (o === undefined || drag.origins[i] === undefined) return;
+                Object.assign(o, drag.origins[i]);
+                this.updateObjectTransform(o);
+            });
+        }
+        if (this.draft?.kind === "box" || this.draft?.kind === "pencil") {
+            this.draft = undefined;
+            this.renderDraft();
+        }
+        this.renderOverlay();
+    }
+
+    private readonly onPointerUp = (e: PointerEvent) => {
+        const pinched = this.pinch.active;
+        this.pinch.up(e.pointerId);
+        if (this.svg.hasPointerCapture(e.pointerId)) this.svg.releasePointerCapture(e.pointerId);
+        // the fingers of a pinch lift: nothing to finish
+        if (pinched) return;
         const drag = this.drag;
         this.drag = undefined;
         if (drag === undefined && this.tool !== "select") {
@@ -2381,15 +2596,8 @@ ${t(hint)}`;
         const ctm = this.svg.getScreenCTM();
         if (ctm === null) return;
         const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
-        const box = this.viewBox;
-        const factor = e.deltaY > 0 ? 1.15 : 1 / 1.15;
-        this.setViewBox({
-            x: p.x - (p.x - box.x) * factor,
-            y: p.y - (p.y - box.y) * factor,
-            w: box.w * factor,
-            h: box.h * factor,
-        });
-        this.renderOverlay();
+        // round the pointer: what is under it stays under it
+        this.zoomBy(e.deltaY > 0 ? WHEEL_STEP : 1 / WHEEL_STEP, { x: p.x, y: p.y });
     };
 
     private readonly onKeyDown = (e: KeyboardEvent) => {
@@ -2429,6 +2637,8 @@ ${t(hint)}`;
         } else if ((key === "delete" || key === "backspace") && this.tool === "nodes") {
             e.preventDefault();
             this.nodeAction("delete");
+        } else if (!e.ctrlKey && !e.metaKey && !e.altKey && this.zoomKey(e)) {
+            e.preventDefault();
         } else if (!e.ctrlKey && !e.metaKey && !e.altKey && TOOL_KEYS[key] !== undefined) {
             e.preventDefault();
             this.setTool(TOOL_KEYS[key]);
@@ -2440,6 +2650,19 @@ ${t(hint)}`;
             this.nudge(key, e.shiftKey ? 10 : 1);
         }
     };
+
+    /**
+     * The view's keys: «+» / «−» zoom round the view's centre, Shift+1 the whole bed, Shift+2
+     * the drawing (by the key's place, so any keyboard layout); whether the key was one.
+     */
+    private zoomKey(e: KeyboardEvent): boolean {
+        if (e.key === "+" || e.key === "=" || e.code === "NumpadAdd") this.zoomBy(1 / ZOOM_STEP);
+        else if (e.key === "-" || e.code === "NumpadSubtract") this.zoomBy(ZOOM_STEP);
+        else if (e.shiftKey && e.code === "Digit1") this.fit();
+        else if (e.shiftKey && e.code === "Digit2") this.fitDrawing();
+        else return false;
+        return true;
+    }
 
     private nudge(key: string, step: number) {
         const objects = this.selectedObjects();

@@ -2016,6 +2016,11 @@ export default {
         "laser.duplicate": "Duplicate",
         "laser.delete": "Delete",
         "laser.fit": "Fit",
+        "laser.zoom.in": "Zoom in (+, mouse wheel, two fingers apart)",
+        "laser.zoom.out": "Zoom out (−)",
+        "laser.zoom.drawing": "To the drawing: the selection, or all objects, filling the view (Shift+2)",
+        "laser.zoom.all": "Fit all: the whole field in the view (Shift+1)",
+        "laser.zoom.level": "Scale: 100 % is the whole field in the view",
         "laser.toModel": "To model",
         "laser.close": "Close",
         "laser.prompt.select":

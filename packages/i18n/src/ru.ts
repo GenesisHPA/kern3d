@@ -1836,6 +1836,11 @@ export default {
         "laser.duplicate": "Дублировать",
         "laser.delete": "Удалить",
         "laser.fit": "Вписать",
+        "laser.zoom.in": "Приблизить (+, колесо мыши, развести два пальца)",
+        "laser.zoom.out": "Отдалить (−)",
+        "laser.zoom.drawing": "По рисунку: выделенное или все объекты во всё окно (Shift+2)",
+        "laser.zoom.all": "Вписать всё: всё поле в окне (Shift+1)",
+        "laser.zoom.level": "Масштаб: 100 % — всё поле в окне",
         "laser.toModel": "К модели",
         "laser.close": "Закрыть",
         "laser.prompt.select":
