@@ -1593,8 +1593,18 @@ export class LaserEditor {
             this.fit();
             return;
         }
-        this.setViewBox(fitBounds(b, this.aspect(), DRAWING_MARGIN));
+        this.setViewBox(this.drawingView(b));
         this.renderOverlay();
+    }
+
+    /** A drawing fitted to the work area left of the zoom bar (which would cover its right side). */
+    private drawingView(b: Bounds): ViewBox {
+        const rect = this.svg.getBoundingClientRect();
+        const reserve = this.zoomBar.element.offsetWidth + 20;
+        if (!(rect.width > reserve * 3 && rect.height > 0))
+            return fitBounds(b, this.aspect(), DRAWING_MARGIN);
+        const box = fitBounds(b, (rect.width - reserve) / rect.height, DRAWING_MARGIN);
+        return { ...box, w: (box.w * rect.width) / (rect.width - reserve) };
     }
 
     /** Zooms to `objects` when they are small against the bed; whether it did. */
@@ -1603,7 +1613,7 @@ export class LaserEditor {
         if (visible.length === 0) return false;
         const b = jobBounds({ ...this.data, objects: visible });
         if (isEmpty(b) || !isSmallDrawing(b, this.bedBounds())) return false;
-        this.setViewBox(fitBounds(b, this.aspect(), DRAWING_MARGIN));
+        this.setViewBox(this.drawingView(b));
         this.renderOverlay();
         return true;
     }

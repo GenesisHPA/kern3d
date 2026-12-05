@@ -896,3 +896,50 @@
         transform: translateX(3px);
     }
 }
+
+/*
+ * A phone (a narrow window): the top bar scrolls sideways in one row, the work area takes the
+ * upper part of the screen beside the tool column, the settings go under it.
+ */
+@media (max-width: 760px) {
+    .toolbar {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        min-height: 44px;
+        padding: 4px 6px;
+    }
+
+    .toolbar > * {
+        flex-shrink: 0;
+    }
+
+    .body {
+        flex-wrap: wrap;
+        align-content: flex-start;
+        overflow-y: auto;
+    }
+
+    .palette,
+    .viewport {
+        height: 58vh;
+        min-height: 280px;
+    }
+
+    .viewport {
+        flex: 1 1 0;
+    }
+
+    .panel {
+        width: 100%;
+        min-height: 50vh;
+        border-left: none;
+        border-top: 1px solid var(--border-color);
+    }
+
+    .view3d.view3dDocked {
+        width: 100%;
+        max-width: none;
+        height: 40vh;
+        border-width: 1px 0 0 0;
+    }
+}
