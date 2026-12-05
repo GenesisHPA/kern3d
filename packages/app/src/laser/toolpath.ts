@@ -104,8 +104,19 @@ export function estimateTime(
     moves: readonly Move[],
     profile: Pick<MachineProfile, "accel" | "junctionDeviation">,
 ): number {
+    let total = 0;
+    for (const t of moveTimes(moves, profile)) total += t;
+    return total;
+}
+
+/** Each move's seconds by the planner model of `estimateTime` — where the head is when. */
+export function moveTimes(
+    moves: readonly Move[],
+    profile: Pick<MachineProfile, "accel" | "junctionDeviation">,
+): Float64Array {
     const n = moves.length;
-    if (n === 0) return 0;
+    const times = new Float64Array(n);
+    if (n === 0) return times;
     const a = Math.max(1e-6, profile.accel);
     const length = new Float64Array(n);
     const vmax = new Float64Array(n);
@@ -132,9 +143,8 @@ export function estimateTime(
         entry[i] = Math.min(entry[i], Math.sqrt(entry[i + 1] ** 2 + 2 * a * length[i]));
     for (let i = 0; i < n; i++)
         entry[i + 1] = Math.min(entry[i + 1], Math.sqrt(entry[i] ** 2 + 2 * a * length[i]));
-    let total = 0;
-    for (let i = 0; i < n; i++) total += trapezoidTime(length[i], entry[i], entry[i + 1], vmax[i], a);
-    return total;
+    for (let i = 0; i < n; i++) times[i] = trapezoidTime(length[i], entry[i], entry[i + 1], vmax[i], a);
+    return times;
 }
 
 /** GRBL's corner speed between move i−1 and move i. */
@@ -166,7 +176,12 @@ export interface ToolpathStats {
     travelLength: number;
 }
 
-export function toolpathStats(moves: readonly Move[], profile: MachineProfile): ToolpathStats {
+export function toolpathStats(
+    moves: readonly Move[],
+    profile: MachineProfile,
+    /** The time when it is known otherwise (a galvo board's own model). */
+    seconds?: number,
+): ToolpathStats {
     let burn = 0;
     let travel = 0;
     for (const m of moves) {
@@ -174,7 +189,7 @@ export function toolpathStats(moves: readonly Move[], profile: MachineProfile): 
         if (m.power > 0) burn += l;
         else travel += l;
     }
-    return { seconds: estimateTime(moves, profile), burnLength: burn, travelLength: travel };
+    return { seconds: seconds ?? estimateTime(moves, profile), burnLength: burn, travelLength: travel };
 }
 
 /** "1:05:09", "4:07", "0:12". */

@@ -45,7 +45,7 @@ function setup() {
 describe("laser beam animation", () => {
     test("GRBL: the point goes to the reported position and lights the moves before it", () => {
         const { beam, lit, point, seen } = setup();
-        beam.start(moves(), 4, "position");
+        beam.start(moves(), [1, 1, 0.5, 1.5], "position");
         beam.position({ x: 15, y: 0 });
         beam.pause(); // no running on by itself in the test
         (beam as unknown as { render(): void }).render();
@@ -58,7 +58,7 @@ describe("laser beam animation", () => {
 
     test("finish lights the whole burned path and hides the point", () => {
         const { parent, beam, lit } = setup();
-        beam.start(moves(), 4, "time");
+        beam.start(moves(), [1, 1, 0.5, 1.5], "time");
         beam.finish();
         expect(lit()).toBe(3); // the rapid is not lit
         expect(parent.querySelectorAll("circle")[1].getAttribute("display")).toBe("none");
@@ -67,7 +67,7 @@ describe("laser beam animation", () => {
 
     test("JCZ: never ahead of the lists the board has taken", () => {
         const { beam, seen } = setup();
-        beam.start(moves(), 4, "time");
+        beam.start(moves(), [1, 1, 0.5, 1.5], "time");
         beam.lists(1, 4);
         // a long time passes in one frame
         const b = beam as unknown as { lastFrame: number; tick(): void };
@@ -79,7 +79,7 @@ describe("laser beam animation", () => {
 
     test("paused: the clock holds", () => {
         const { beam, seen } = setup();
-        beam.start(moves(), 4, "time");
+        beam.start(moves(), [1, 1, 0.5, 1.5], "time");
         beam.pause();
         const b = beam as unknown as { lastFrame: number; tick(): void };
         b.lastFrame = performance.now() - 2000;

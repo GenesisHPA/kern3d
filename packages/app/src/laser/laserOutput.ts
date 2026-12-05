@@ -3,12 +3,22 @@
 
 import { download, PubSub } from "@chili3d/core";
 import { type GcodeResult, generateGcode } from "./gcode";
+import { jczProgram, listEndTimes } from "./jczProgram";
 import type { LaserJobData } from "./laserData";
 import style from "./laserEditor.module.css";
 import { button, checkbox, el, heading, numberField, row, select, t } from "./laserUi";
+import { LMC_LIST_COMMANDS } from "./lmc";
 import type { MachineProfile } from "./machineProfile";
 import { type GrayImage, grayFromRgba } from "./raster";
-import { formatDuration, type Move, parseToolpath, type ToolpathStats, toolpathStats } from "./toolpath";
+import type { RotaryStep } from "./rotary";
+import {
+    formatDuration,
+    type Move,
+    moveTimes,
+    parseToolpath,
+    type ToolpathStats,
+    toolpathStats,
+} from "./toolpath";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -26,10 +36,20 @@ export interface LaserOutputHost {
     setProfile(edit: (p: MachineProfile) => void): void;
     setStatus(text: string): void;
     renderPanel(): void;
+    /** A galvo job marked round a part: the chuck's stops, one program each. */
+    rotarySteps(): RotaryStep[] | undefined;
 }
 
 export interface GeneratedJob extends GcodeResult {
+    /**
+     * The head's moves as the machine makes them: the G-code's for GRBL; for a galvo board
+     * the board program's own (its order, its jumps), which the G-code only approximates.
+     */
     moves: Move[];
+    /** Each move's time on the machine, s (what the beam over the preview keeps). */
+    durations: ArrayLike<number>;
+    /** Galvo: the time at the end of each list the board is handed. */
+    listEnds?: number[];
     stats: ToolpathStats;
     /** The pictures' pixels it was made from, by object id. */
     images: ReadonlyMap<string, GrayImage>;
@@ -103,8 +123,7 @@ export class LaserOutput {
             const images = await this.readImages();
             const profile = this.host.profile;
             const gcode = generateGcode(this.host.data, profile, images);
-            const moves = parseToolpath(gcode.lines, profile.rapid);
-            this.result = { ...gcode, moves, stats: toolpathStats(moves, profile), images };
+            this.result = { ...gcode, ...this.timeline(gcode.lines, images), images };
             for (const warning of gcode.warnings) PubSub.default.pub("showToast", warning as never);
             this.drawPreview();
             this.host.setStatus(this.summary());
@@ -113,6 +132,31 @@ export class LaserOutput {
         } finally {
             this.busy = false;
         }
+    }
+
+    /** The moves and their times: GRBL's from the G-code, a galvo board's from its own program. */
+    private timeline(lines: readonly string[], images: ReadonlyMap<string, GrayImage>) {
+        const profile = this.host.profile;
+        if (profile.controller !== "jcz") {
+            const moves = parseToolpath(lines, profile.rapid);
+            const durations = moveTimes(moves, profile);
+            const seconds = durations.reduce((a, d) => a + d, 0);
+            return { moves, durations, stats: toolpathStats(moves, profile, seconds) };
+        }
+        const steps = this.host.rotarySteps();
+        const programs = (steps?.length ? steps : [undefined]).map((step) =>
+            jczProgram(this.host.data, profile, images, step),
+        );
+        const timelines = programs.map((p) => p.timeline);
+        const moves = timelines.flatMap((tl) => tl.moves);
+        const durations = timelines.flatMap((tl) => tl.durations);
+        const seconds = programs.reduce((a, p) => a + p.seconds, 0);
+        const listEnds = listEndTimes(
+            timelines,
+            programs.map((p) => p.commands.length),
+            LMC_LIST_COMMANDS,
+        );
+        return { moves, durations, listEnds, stats: toolpathStats(moves, profile, seconds) };
     }
 
     summary(): string {

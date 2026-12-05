@@ -309,6 +309,7 @@ export class LaserEditor {
             setProfile: (edit) => this.setProfile(edit),
             setStatus: (text) => this.setStatus(text),
             renderPanel: () => this.renderPanel(),
+            rotarySteps: () => this.rotaryPlan()?.steps,
         });
         this.machine = new LaserMachine({
             get profile() {
@@ -406,7 +407,12 @@ export class LaserEditor {
         this.beamPercent = -1;
         this.view3d?.setFraction(0);
         // a galvo board reports no position while marking: the beam keeps the job's time
-        this.beam.start(r.moves, r.stats.seconds, this.profile.controller === "jcz" ? "time" : "position");
+        this.beam.start(
+            r.moves,
+            r.durations,
+            this.profile.controller === "jcz" ? "time" : "position",
+            r.listEnds,
+        );
     }
 
     private beamEvent(event: DriverEvent) {

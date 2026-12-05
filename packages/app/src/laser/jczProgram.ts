@@ -32,6 +32,7 @@ import { bedRect, type MachineProfile } from "./machineProfile";
 import { orderPaths } from "./pathOrder";
 import { type GrayImage, powerMap, resampleGray } from "./raster";
 import { clipPolylineY, type RotaryStep } from "./rotary";
+import type { Move } from "./toolpath";
 
 /** Galvo units across one millimetre of the field (MeerK40t: 0xFFFF / lens size). */
 export function galvosPerMm(jcz: JczSettings): number {
@@ -167,6 +168,21 @@ export interface JczProgram {
     /** Estimated marking time, s. */
     seconds: number;
     warnings: string[];
+    /** What the head does, move by move, as the board runs `commands`. */
+    timeline: JczTimeline;
+}
+
+/**
+ * The program's jumps and marks in job millimetres (the preview's coordinates; a chuck stop's
+ * band where it lies on the flat layout), in the board's order, each with the time it takes
+ * on the board — what the beam over the preview follows.
+ */
+export interface JczTimeline {
+    moves: Move[];
+    /** Seconds per move: its length at the jump or mark speed plus the delays the board waits. */
+    durations: number[];
+    /** How many list commands are written when the move is done (which list carries it). */
+    commandEnd: number[];
 }
 
 /** Writes jumps and marks, keeping the last galvo position the distance words need. */
@@ -182,8 +198,9 @@ class ListWriter {
         this.commands.push(c);
     }
 
-    jump(x: number, y: number) {
-        if (x === this.x && y === this.y) return;
+    /** The jump's delay, µs (0 when the galvo is there already). */
+    jump(x: number, y: number): number {
+        if (x === this.x && y === this.y) return 0;
         const long = Math.hypot(x - this.x, y - this.y) / galvosPerMm(this.jcz) > this.jcz.jumpLongDistance;
         const delay = long ? this.jcz.jumpDelayLong : this.jcz.jumpDelayShort;
         if (delay !== this.jumpDelay) {
@@ -193,6 +210,7 @@ class ListWriter {
         this.commands.push(jumpTo(x, y, this.x, this.y));
         this.x = x;
         this.y = y;
+        return delay;
     }
 
     mark(x: number, y: number) {
@@ -224,7 +242,8 @@ function settingsCommands(o: LaserObject, jcz: JczSettings): LmcCommand[] {
  * The marking program: the list header of the reference's program mode (ready, the fiber MO
  * open delay, the laser port, the jump speed), then per visible object its settings and its
  * passes as jumps and marks, and the end of the list. The time counts marks at the object's
- * speed, jumps at the jump speed, and the delays.
+ * speed, jumps at the jump speed from where the galvo rests (the field's centre), and the
+ * delays: laser on and off per line, the polygon delay at each corner, the jump delay.
  */
 export function jczProgram(
     stored: LaserJobData,
@@ -238,12 +257,20 @@ export function jczProgram(
     const mapper = new GalvoMapper(profile);
     const w = new ListWriter(jcz);
     const warnings: string[] = [];
-    let seconds = 0;
+    const timeline: JczTimeline = { moves: [], durations: [], commandEnd: [] };
+    const record = (move: Move, seconds: number) => {
+        timeline.moves.push(move);
+        timeline.durations.push(seconds);
+        timeline.commandEnd.push(w.commands.length);
+    };
     w.push([List.ReadyMark]);
     if (jcz.openMoDelay > 0) w.push([List.DelayTime, Math.round(jcz.openMoDelay * 100)]);
     w.push([List.WritePort, 1 << jcz.laserPin]);
     w.push([List.JumpSpeed, speedWord(jcz.jumpSpeed, galvosPerMm(jcz))]);
-    let head: Pt = { x: 0, y: 0 };
+    const bed = bedRect(profile);
+    let head: Pt = { x: (bed.minX + bed.maxX) / 2, y: (bed.minY + bed.maxY) / 2 };
+    const shiftY = step?.shiftY ?? 0;
+    const galvo = (p: Pt) => mapper.map(shiftY === 0 ? p : { x: p.x, y: p.y + shiftY });
     for (const o of job.objects) {
         if (o.hidden) continue;
         if (step?.objects !== undefined && !step.objects.has(o.id)) continue;
@@ -259,36 +286,88 @@ export function jczProgram(
         if (openFillPaths(o) > 0 && !warnings.includes("laser.warn.openPaths"))
             warnings.push("laser.warn.openPaths");
         for (let pass = 0; pass < Math.max(1, o.op.passes); pass++) {
-            for (const line of rotaryLines(linesOf(pass), step)) {
+            for (const line of bandLines(linesOf(pass), step)) {
                 if (line.length < 2) continue;
-                const [sx, sy] = mapper.map(line[0]);
-                seconds += Math.hypot(line[0].x - head.x, line[0].y - head.y) / jcz.jumpSpeed;
-                w.jump(sx, sy);
-                for (let i = 1; i < line.length; i++) {
-                    const [x, y] = mapper.map(line[i]);
+                const [sx, sy] = galvo(line[0]);
+                const jumpDelay = w.jump(sx, sy);
+                const jump = Math.hypot(line[0].x - head.x, line[0].y - head.y);
+                if (jump > 0 || jumpDelay > 0)
+                    record(
+                        {
+                            x0: head.x,
+                            y0: head.y,
+                            x1: line[0].x,
+                            y1: line[0].y,
+                            rapid: true,
+                            power: 0,
+                            feed: jcz.jumpSpeed * 60,
+                        },
+                        jump / jcz.jumpSpeed + jumpDelay / 1e6,
+                    );
+                const last = line.length - 1;
+                for (let i = 1; i <= last; i++) {
+                    const [x, y] = galvo(line[i]);
                     w.mark(x, y);
-                    seconds += Math.hypot(line[i].x - line[i - 1].x, line[i].y - line[i - 1].y) / speed;
+                    const a = line[i - 1];
+                    const b = line[i];
+                    // the laser comes on before the first mark, goes off after the last, waits at each corner
+                    const delay =
+                        (i === 1 ? pen.laserOnDelay : 0) +
+                        (i === last ? pen.laserOffDelay : pen.polygonDelay);
+                    record(
+                        {
+                            x0: a.x,
+                            y0: a.y,
+                            x1: b.x,
+                            y1: b.y,
+                            rapid: false,
+                            power: o.op.power,
+                            feed: o.op.speed,
+                        },
+                        Math.hypot(b.x - a.x, b.y - a.y) / speed + delay / 1e6,
+                    );
                 }
-                seconds +=
-                    (pen.laserOnDelay + pen.laserOffDelay + pen.polygonDelay * (line.length - 2)) / 1e6;
-                head = line[line.length - 1];
+                head = line[last];
             }
         }
     }
     w.push([List.EndOfList]);
     if (mapper.clipped) warnings.push("laser.warn.outsideField");
-    return { commands: w.commands, seconds, warnings };
+    const seconds = timeline.durations.reduce((t, d) => t + d, 0);
+    return { commands: w.commands, seconds, warnings, timeline };
 }
 
-/** The burn lines of one chuck stop: cut to its band, moved onto the field's centre line. */
-function rotaryLines(lines: Pt[][], step: RotaryStep | undefined): Pt[][] {
-    if (step === undefined) return lines;
-    const clipped =
-        step.clipY === undefined
-            ? lines
-            : lines.flatMap((l) => clipPolylineY(l, step.clipY![0], step.clipY![1]));
-    if (step.shiftY === 0) return clipped;
-    return clipped.map((l) => l.map((p) => ({ x: p.x, y: p.y + step.shiftY })));
+/** The burn lines of one chuck stop: cut to its band (still where it lies on the flat layout). */
+function bandLines(lines: Pt[][], step: RotaryStep | undefined): Pt[][] {
+    if (step?.clipY === undefined) return lines;
+    const [from, to] = step.clipY;
+    return lines.flatMap((l) => clipPolylineY(l, from, to));
+}
+
+/**
+ * The time at the end of each of the board's lists (`perList` commands each) when `timelines`
+ * run one after the other (a rotary job's stops): the beam is never past the end of the
+ * lists the board has been handed.
+ */
+export function listEndTimes(
+    timelines: readonly JczTimeline[],
+    commandCounts: readonly number[],
+    perList: number,
+): number[] {
+    const ends: number[] = [];
+    let t0 = 0;
+    timelines.forEach((tl, k) => {
+        const lists = Math.ceil(commandCounts[k] / perList);
+        let i = 0;
+        let t = t0;
+        for (let list = 1; list <= lists; list++) {
+            const upTo = list * perList;
+            while (i < tl.moves.length && tl.commandEnd[i] <= upTo) t += tl.durations[i++];
+            ends.push(t);
+        }
+        t0 = t;
+    });
+    return ends;
 }
 
 /**

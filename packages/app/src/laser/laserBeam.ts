@@ -10,8 +10,10 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const CHUNK = 400;
 /** How far ahead of the last reported position the beam may run on its own, s (GRBL: 4 reports/s). */
 const POSITION_LEAD = 0.35;
-/** How many moves ahead of the current one a reported position is looked for. */
-const SEARCH_AHEAD = 400;
+/** How many moves past the last reported one a new position is looked for. */
+const SEARCH_AHEAD = 4000;
+/** A reported position this close to a move is on it, mm (GRBL reports three decimals). */
+const ON_MOVE = 0.01;
 
 export interface BeamProgress {
     /** 0..1 of the job's time. */
@@ -25,10 +27,14 @@ export interface BeamProgress {
  * head is, the path burned so far lit behind it.
  *
  * - `"time"` (a JCZ galvo board: it reports no position while marking) — the point follows the
- *   job's own timeline (each move's length at its speed, scaled to the job's estimated time),
- *   started with the job, held while paused, and never ahead of the lists the board has taken.
+ *   job's own timeline (each move's time on the board, see `jczProgram`'s timeline: the moves
+ *   in the board's order, jumps at the jump speed, the delays), started with the job, held
+ *   while paused, and never past the end of the lists the board has taken.
  * - `"position"` (GRBL) — the point goes to where the machine says the head is (4 times a
- *   second) and runs on along the path between the reports.
+ *   second) and runs on along the path between the reports (each move timed by the planner
+ *   model, `moveTimes`). A report is looked for from the last reported move on, and the
+ *   first move it lies on wins: on a dense hatch the neighbouring lines are a line spacing
+ *   away, so the nearest-anywhere would jump the beam ahead of the head.
  *
  * The coordinates are the preview's (the moves'), so the beam lies on the drawn toolpath.
  */
@@ -47,12 +53,19 @@ export class BeamAnimation {
     private lastFrame = 0;
     /** Upper bound from the board's progress (lists taken), s. */
     private ceiling = Number.POSITIVE_INFINITY;
+    /** JCZ: the timeline point at the end of each list, when known. */
+    private listEnds: readonly number[] | undefined;
     /** GRBL: the timeline point of the last reported position, s. */
     private anchor = 0;
     private drawnUpTo = 0;
     private chunk: SVGPathElement | undefined;
     private chunkD = "";
     private chunkCount = 0;
+    /** The moves burned into the current chunk and the length of its `d` before each. */
+    private chunkMoves: number[] = [];
+    private chunkLengths: number[] = [];
+    /** The last move burned into an earlier (full) chunk. */
+    private prevLast = -1;
     private frame = 0;
 
     constructor(
@@ -88,21 +101,23 @@ export class BeamAnimation {
         return this.root.getAttribute("display") !== "none";
     }
 
-    /** A job started: the beam at its first move, the clock running. */
-    start(moves: readonly Move[], seconds: number, mode: "time" | "position") {
+    /**
+     * A job started: the beam at its first move, the clock running. `durations` is each move's
+     * time on the machine, s; `listEnds` (a galvo board) the time at the end of each list.
+     */
+    start(
+        moves: readonly Move[],
+        durations: ArrayLike<number>,
+        mode: "time" | "position",
+        listEnds?: readonly number[],
+    ) {
         this.clear();
         this.moves = moves;
         this.mode = mode;
-        const raw: number[] = [0];
-        for (const m of moves) {
-            const len = Math.hypot(m.x1 - m.x0, m.y1 - m.y0);
-            const speed = Math.max(1e-6, m.feed / 60);
-            raw.push(raw[raw.length - 1] + len / speed);
-        }
-        const total = raw[raw.length - 1];
-        // scaled to the estimate, which also counts acceleration and corners
-        const k = total > 0 && seconds > 0 ? seconds / total : 1;
-        this.starts = raw.map((x) => x * k);
+        this.listEnds = listEnds;
+        const starts: number[] = [0];
+        for (let i = 0; i < moves.length; i++) starts.push(starts[i] + Math.max(0, durations[i] ?? 0));
+        this.starts = starts;
         this.root.setAttribute("display", "");
         this.running = true;
         this.lastFrame = performance.now();
@@ -122,13 +137,17 @@ export class BeamAnimation {
     /** JCZ: `done` of `total` lists handed to the board — the beam is never further than that. */
     lists(done: number, total: number) {
         if (total <= 0) return;
-        this.ceiling = done >= total ? Number.POSITIVE_INFINITY : (done / total) * this.total;
+        const ends = this.listEnds;
+        if (done >= total) this.ceiling = Number.POSITIVE_INFINITY;
+        else if (ends !== undefined && ends.length === total) this.ceiling = done > 0 ? ends[done - 1] : 0;
+        else this.ceiling = (done / total) * this.total;
     }
 
     /** GRBL: where the machine says the head is. */
     position(p: Pt) {
         if (this.mode !== "position" || this.moves.length === 0) return;
-        const i0 = this.indexAt(this.t);
+        // the head is never behind the last report: look from there on, not from the beam
+        const i0 = this.indexAt(this.anchor);
         let best = i0;
         let bestD = Number.POSITIVE_INFINITY;
         let bestF = 0;
@@ -144,11 +163,16 @@ export class BeamAnimation {
                 best = i;
                 bestF = f;
             }
-            if (d < 1e-3) break;
+            if (d < ON_MOVE) break;
         }
-        const at = this.starts[best] + (this.starts[best + 1] - this.starts[best]) * bestF;
-        this.anchor = Math.max(this.anchor, at);
-        this.t = Math.max(this.t, this.anchor);
+        const at = Math.max(
+            this.anchor,
+            this.starts[best] + (this.starts[best + 1] - this.starts[best]) * bestF,
+        );
+        this.anchor = at;
+        // a beam that ran on past the head comes back to it, the moves it lit too early dark again
+        if (at < this.t) this.unburnFrom(this.indexAt(at));
+        this.t = at;
     }
 
     /** The job finished: the whole path lit, the point gone after a moment. */
@@ -172,10 +196,14 @@ export class BeamAnimation {
         this.t = 0;
         this.anchor = 0;
         this.ceiling = Number.POSITIVE_INFINITY;
+        this.listEnds = undefined;
         this.drawnUpTo = 0;
         this.chunk = undefined;
         this.chunkD = "";
         this.chunkCount = 0;
+        this.chunkMoves = [];
+        this.chunkLengths = [];
+        this.prevLast = -1;
         this.burned.replaceChildren();
         this.current.setAttribute("d", "");
         this.halo.removeAttribute("display");
@@ -221,7 +249,7 @@ export class BeamAnimation {
         if (this.moves.length === 0) return;
         const i = this.indexAt(this.t);
         // moves finished since the last frame go into the burned chunks
-        for (; this.drawnUpTo < i; this.drawnUpTo++) this.burn(this.moves[this.drawnUpTo]);
+        for (; this.drawnUpTo < i; this.drawnUpTo++) this.burn(this.drawnUpTo);
         this.flush();
         const m = this.moves[i];
         const span = this.starts[i + 1] - this.starts[i];
@@ -229,7 +257,7 @@ export class BeamAnimation {
         const x = m.x0 + (m.x1 - m.x0) * f;
         const y = m.y0 + (m.y1 - m.y0) * f;
         if (this.t >= this.total && this.drawnUpTo === i) {
-            this.burn(m);
+            this.burn(i);
             this.flush();
             this.drawnUpTo++;
             this.current.setAttribute("d", "");
@@ -255,20 +283,51 @@ export class BeamAnimation {
         });
     }
 
-    private burn(m: Move) {
+    private burn(index: number) {
+        const m = this.moves[index];
         if (m.rapid || m.power <= 0) return;
         if (this.chunk === undefined || this.chunkCount >= CHUNK) {
             // the full chunk gets its last moves before a new one starts
             this.chunk?.setAttribute("d", this.chunkD);
             this.dirty.clear();
+            this.prevLast = this.chunkMoves.at(-1) ?? this.prevLast;
             this.chunk = document.createElementNS(SVG_NS, "path");
             for (const [k, v] of Object.entries(this.burnStyle())) this.chunk.setAttribute(k, v);
             this.burned.append(this.chunk);
             this.chunkD = "";
             this.chunkCount = 0;
+            this.chunkMoves = [];
+            this.chunkLengths = [];
         }
+        this.chunkMoves.push(index);
+        this.chunkLengths.push(this.chunkD.length);
         this.chunkD += `M${m.x0.toFixed(3)} ${m.y0.toFixed(3)}L${m.x1.toFixed(3)} ${m.y1.toFixed(3)}`;
         this.chunkCount++;
+        this.dirty.add(this.chunk);
+    }
+
+    /** Moves from `index` on are not burnt after all: cut off the current chunk, or redraw. */
+    private unburnFrom(index: number) {
+        if (index >= this.drawnUpTo) return;
+        this.drawnUpTo = index;
+        if (this.prevLast >= index) {
+            // back past the current chunk (a long way back): drawn again from the start
+            this.burned.replaceChildren();
+            this.chunk = undefined;
+            this.chunkD = "";
+            this.chunkCount = 0;
+            this.chunkMoves = [];
+            this.chunkLengths = [];
+            this.prevLast = -1;
+            this.drawnUpTo = 0;
+            return;
+        }
+        const k = this.chunkMoves.findIndex((m) => m >= index);
+        if (k < 0 || this.chunk === undefined) return;
+        this.chunkD = this.chunkD.slice(0, this.chunkLengths[k]);
+        this.chunkMoves.length = k;
+        this.chunkLengths.length = k;
+        this.chunkCount = k;
         this.dirty.add(this.chunk);
     }
 
