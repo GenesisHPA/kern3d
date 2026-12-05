@@ -1344,10 +1344,11 @@ export class LaserEditor {
         const xs = group(below > b.minY);
         const ys = group(left > b.minX);
         const from = (lo: number) => Math.ceil(lo / step - 1e-9);
+        // where the two rows meet, the bottom row's figures have the corner
         for (let k = from(Math.max(b.minX, v.minX)); k * step <= Math.min(b.maxX, v.maxX) + 1e-9; k++)
             text(xs, k * step, below, k * step, "middle");
         for (let k = from(Math.max(b.minY, v.minY)); k * step <= Math.min(b.maxY, v.maxY) + 1e-9; k++)
-            text(ys, left, k * step, k * step, "end");
+            if (k * step > below + size) text(ys, left, k * step, k * step, "end");
         const g = svgElement("g", {});
         g.append(xs, ys);
         return g;
