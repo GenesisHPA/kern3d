@@ -151,10 +151,35 @@ export function meshToSolid(shape: IShape, recover: "auto" | "never" = "auto"): 
     // then whatever the booleans split merged again
     const small = result.findSubShapes(ShapeTypes.face).length <= RECOVER_ON_IMPORT_FACES;
     if (recover === "auto" && small && result.findSubShapes(ShapeTypes.solid).length > 0) {
-        const recovered = recoverCylindersChecked(result);
-        if (recovered !== result) result = unify(recovered);
+        result = recoverPartByPart(result);
     }
     return Result.ok(singleSolid(result));
+}
+
+/**
+ * Cylinders recovered on each separate part of the file on its own (see `solidsOfShells`), then
+ * the parts put together again. Not on the compound of them at once: parts of one STL often touch
+ * (a box's lid resting on its rim), and a tool that reaches across the contact — a corner round
+ * of the box run on into the lid, which is material too — fused the two into one solid; and the
+ * volume check (`recoverCylindersChecked`) over the whole file let one part lose 5 % unnoticed
+ * as long as the file as a whole moved less than 3 %.
+ */
+function recoverPartByPart(shape: IShape): IShape {
+    const parts = shape.shapeType === ShapeTypes.compound ? shape.directSubShapes() : [shape];
+    if (parts.length <= 1 || parts.some((p) => p.shapeType !== ShapeTypes.solid)) {
+        const recovered = recoverCylindersChecked(shape);
+        return recovered !== shape ? unify(recovered) : shape;
+    }
+    let changed = false;
+    const done = parts.map((part) => {
+        const recovered = recoverCylindersChecked(part);
+        if (recovered === part) return part;
+        changed = true;
+        return unify(recovered);
+    });
+    if (!changed) return shape;
+    const compound = shapeFactory.combine(done);
+    return compound.isOk ? compound.value : shape;
 }
 
 /**

@@ -197,6 +197,40 @@ describe("STL to an editable solid with exact cylinders", () => {
         expect(curvedRadii(result).some((r) => Math.abs(r - 4) < 0.04)).toBe(true);
     });
 
+    test("a thin plate with rounded corners keeps its corners (no cylinder through its sides' ends)", () => {
+        // a box lid: its long sides are thin strips like a cylinder's facets, and with the corner
+        // facets pruned away their ends lie on one circle about the centre — that "cylinder" was
+        // fitted and cut out, taking the corners and the holes in them off
+        const plate = round(
+            box(-75, -55, 0, 150, 110, 2),
+            3,
+            (a, b) => Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6,
+        );
+        const exact = cut(
+            plate,
+            ...[
+                [69.5, 49.5],
+                [-69.5, 49.5],
+                [69.5, -49.5],
+                [-69.5, -49.5],
+            ].map(([x, y]) => cyl(XYZ.unitZ, at(x, y, -1), 1.7, 4)),
+        );
+        const result = meshToSolid(throughStl(exact)).value;
+        expect(result.findSubShapes(ShapeTypes.solid).length).toBe(1);
+        expect(result.checkShape()).toBe(true);
+        expect(Math.abs(result.volume() - exact.volume())).toBeLessThan(exact.volume() * 0.005);
+        const radii = curvedRadii(result);
+        expect(radii.every((r) => r < 10)).toBe(true);
+        expect(radii.some((r) => Math.abs(r - 3) < 0.03)).toBe(true);
+        expect(radii.some((r) => Math.abs(r - 1.7) < 0.02)).toBe(true);
+        const top = (result.findSubShapes(ShapeTypes.face) as IFace[]).filter((f) => {
+            const b = f.boundingBox();
+            return Math.abs(b.min.z - 2) < 1e-6 && Math.abs(b.max.z - 2) < 1e-6;
+        });
+        expect(top.length).toBe(1);
+        expect(top[0].findSubShapes(ShapeTypes.wire).length).toBe(5);
+    });
+
     test("freeform curved surfaces stay faceted but the solid is valid and whole", () => {
         const sphere = shapeFactory.sphere(at(0, 0, 0), 10).value;
         const result = meshToSolid(throughStl(sphere)).value;

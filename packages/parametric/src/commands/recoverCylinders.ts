@@ -44,6 +44,8 @@ export interface RecoveredCylinder {
 
 const SMOOTH_MIN = (0.3 * Math.PI) / 180;
 const SMOOTH_MAX = (35 * Math.PI) / 180;
+/** The widest arc one facet of a recovered cylinder may span (a hexagonal hole's facets: 60°). */
+const FACET_SPAN_MAX = (61 * Math.PI) / 180;
 
 function key(p: XYZ, unit: number): string {
     return `${Math.round(p.x / unit)},${Math.round(p.y / unit)},${Math.round(p.z / unit)}`;
@@ -249,9 +251,21 @@ export function findCylinders(solid: IShape): RecoveredCylinder[] {
             faces = faces.filter((_, index) => index !== attempt.worstFace);
         }
         if (fit === undefined) continue;
-        fits.push({ fit, faces });
         const taken = new Set(faces);
         const rest = new Set(run.filter((i) => !taken.has(i)));
+        // what is left after the pruning must still be ONE run: the facets of a cylinder meet
+        // edge to edge. Pruning can leave faces that are not neighbours at all — the four long
+        // sides of a plate with rounded corners, once the corner facets are gone, have their
+        // ends on one circle (any rectangle's corners do), and the "cylinder" through them, cut
+        // out of the part, took the corners of a user's box lid off (holes and all). Each
+        // connected piece is tried again on its own instead.
+        const pieces = components(taken);
+        if (pieces.length > 1) {
+            pending.push(...pieces);
+            if (rest.size >= 3) pending.push(...components(rest));
+            continue;
+        }
+        fits.push({ fit, faces });
         if (rest.size >= 3) pending.push(...components(rest));
     }
     // pieces of one surface (a cylinder whose facets the file cut into several runs) share an
@@ -364,6 +378,21 @@ function fitGroup(
         });
         return { worstFace };
     }
+    // a facet of a cylinder is a chord of it, a narrow one: its neighbours meet it at no more
+    // than `SMOOTH_MAX`. A face spanning more of the circle is a flat side whose ends only
+    // happen to lie on one circle (a rectangle's corners do), not a facet of it
+    const spans = faces.map((f) => {
+        const a = f.points.map((p) => Math.atan2(p.dot(e2) - cy, p.dot(e1) - cx));
+        let span = 0;
+        for (const x of a)
+            for (const y of a) {
+                const d = Math.abs(x - y);
+                span = Math.max(span, Math.min(d, 2 * Math.PI - d));
+            }
+        return span;
+    });
+    const widestFacet = Math.max(...spans);
+    if (widestFacet > FACET_SPAN_MAX) return { worstFace: spans.indexOf(widestFacet) };
     // convex when the facets face away from the axis
     let outward = 0;
     for (const f of faces) {
