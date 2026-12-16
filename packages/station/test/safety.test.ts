@@ -11,7 +11,24 @@ describe("safety on the station", () => {
         expect(grblAlarmText(1)).toContain("концевик");
         expect(grblAlarmText(9)).toContain("не найден");
         expect(grblAlarmText(42)).toBe("тревога 42");
-        expect(PINS.map(([k]) => k)).toEqual(["X", "Y", "Z", "A", "P", "T", "D", "H", "R", "S"]);
+        expect(PINS.map(([k]) => k)).toEqual([
+            "X",
+            "Y",
+            "Z",
+            "A",
+            "P",
+            "T",
+            "D",
+            "E",
+            "F",
+            "H",
+            "R",
+            "S",
+            "0",
+            "1",
+            "2",
+            "3",
+        ]);
     });
 
     test("a spindle start waits for the spindle: a dwell in the same block, once", () => {

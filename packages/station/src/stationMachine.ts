@@ -220,6 +220,8 @@ export class StationMachine {
     /** When the job was last resumed (a Hold reported just after is the hold just lifted). */
     private resumedAt = Number.NEGATIVE_INFINITY;
     private checkLock = false;
+    /** The last Pn: seen: an e-stop or a drive alarm going on is written to the journal. */
+    private lastPins = "";
 
     constructor(
         private readonly connectWith: Connect,
@@ -352,6 +354,12 @@ export class StationMachine {
             if (this.offset !== 0) this.grbl?.send(applyOffsetLines(this.offset)[0], true);
         } else if (e.type === "status") {
             const state = e.status.state;
+            const pins = e.status.pins ?? "";
+            if (pins.includes("E") && !this.lastPins.includes("E"))
+                this.log("error", "Нажат аварийный стоп (вход E)");
+            if (pins.includes("F") && !this.lastPins.includes("F"))
+                this.log("error", "Авария сервопривода (вход F, ALM): станок остановлен, нужен сброс");
+            this.lastPins = pins;
             if (this.checkLock) {
                 this.checkLock = false;
                 if (state === "Alarm") this.homed = false;

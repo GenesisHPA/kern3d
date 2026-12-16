@@ -31,12 +31,15 @@ describe("journal", () => {
         feed("Grbl 3.8 [FluidNC v3.8.3 (wifi) '$' for help]\r\n");
         feed("ALARM:1\r\n");
         feed("error:20\r\n");
+        feed("<Alarm|MPos:0.000,0.000,0.000|FS:0,0|Pn:F>\r\n");
+        feed("<Alarm|MPos:0.000,0.000,0.000|FS:0,0|Pn:F>\r\n");
         await machine.disconnect();
         expect(log[0]).toBe("info: Контроллер подключён");
         expect(log).toContain("error: FluidNC: Configuration is invalid");
         expect(log.some((l) => l.startsWith("info: Контроллер перезапущен: Grbl 3.8"))).toBe(true);
         expect(log.some((l) => l.startsWith("error: Тревога 1: сработал концевик"))).toBe(true);
         expect(log.some((l) => l.startsWith("error: Ошибка:"))).toBe(true);
+        expect(log.filter((l) => l.includes("Авария сервопривода")).length).toBe(1);
         expect(log.at(-1)).toBe("warn: Контроллер отключён");
     });
 });
