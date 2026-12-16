@@ -344,6 +344,9 @@ export class GrblController {
     private handleStatus(line: string) {
         const status = parseStatus(line, this.wco);
         if (status === undefined) return;
+        // GRBL/FluidNC send `Ov:` only in every few reports (like `WCO:`): the last values hold till
+        // the next ones — a missing field is not «back to 100 %»
+        if (status.overrides === undefined) status.overrides = this.status.overrides;
         const wco = /WCO:([^|>]*)/.exec(line);
         if (wco !== null) this.wco = wco[1].split(",").map(Number);
         this.status = status;

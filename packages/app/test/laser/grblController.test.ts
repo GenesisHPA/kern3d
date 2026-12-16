@@ -52,6 +52,16 @@ describe("status reports", () => {
         expect(later?.bufferBytes).toBe(128);
     });
 
+    test("overrides hold between the reports that carry them (FluidNC: Ov every few reports)", () => {
+        const { controller } = setup();
+        controller.receive("<Idle|MPos:0,0,0|FS:0,0|Ov:90,100,90>\n");
+        expect(controller.status.overrides).toEqual([90, 100, 90]);
+        controller.receive("<Idle|MPos:0,0,0|FS:0,0>\n");
+        expect(controller.status.overrides).toEqual([90, 100, 90]);
+        controller.receive("<Idle|MPos:0,0,0|FS:0,0|Ov:100,100,100>\n");
+        expect(controller.status.overrides).toEqual([100, 100, 100]);
+    });
+
     test("lines are sent without comments and spaces", () => {
         expect(cleanLine("G1 X10 Y0 ; edge")).toBe("G1X10Y0");
         expect(cleanLine("(header)")).toBe("");
