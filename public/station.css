@@ -2226,3 +2226,24 @@ body {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+
+/* portrait job card: «Обвести» and «С строки…» side by side, «⟳ Продолжить со строки N» under them, full width */
+.screen:not([data-layout="landscape"]) .jobTools {
+    display: grid;
+    grid-template-columns: auto auto;
+    align-content: center;
+}
+.screen:not([data-layout="landscape"]) .jobBtn {
+    padding: 0 calc(var(--u) * 1.1);
+    white-space: nowrap;
+}
+.screen:not([data-layout="landscape"]) .jobBtn.resume {
+    grid-column: 1 / -1;
+}
+
+/* a touch screen: no mouse pointer over the station page */
+html,
+body,
+body * {
+    cursor: none !important;
+}
