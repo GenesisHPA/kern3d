@@ -6,6 +6,9 @@ exec 2>>/tmp/kiosk.log
 TURN=$(cat /opt/kern3d-station/rotate 2>/dev/null || echo 0)
 case "$TURN" in 90 | 180 | 270) TRANSFORM=$TURN ;; *) TRANSFORM=normal ;; esac
 export KERN3D_TRANSFORM=$TRANSFORM
+# touch screen: an invisible pointer. cage draws it from the "default" theme (it ignores
+# XCURSOR_THEME), so the user default theme is the empty one (server/mkcursor.py)
+[ -e "$HOME/.icons/default" ] || { [ -d /usr/share/icons/kern3d-none ] && mkdir -p "$HOME/.icons" && ln -s /usr/share/icons/kern3d-none "$HOME/.icons/default"; }
 sudo /opt/kern3d-station/touch-rotate.sh "$TURN"
 exec cage -- /bin/sh -c '
     OUT=$(wlr-randr 2>/dev/null | awk "/^[^ ]/ {print \$1; exit}")
