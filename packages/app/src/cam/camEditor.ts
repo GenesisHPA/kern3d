@@ -27,8 +27,24 @@ import { jobFromSolid, readSolid } from "./fromSolid";
 import { cuttingData, MATERIALS } from "./materials";
 import type { Pt } from "./offset";
 import { ringArea } from "./offset";
+import {
+    activeRotary,
+    axisPlacement,
+    defaultRotary,
+    parseAngles,
+    type RotarySettings,
+    sideStock,
+    sideSurface,
+    toPartFrame,
+} from "./rotary";
 import { type HeightField, heightField } from "./surface3d";
-import { type CamOperation, OPERATION_KINDS, type OperationKind, PROFILE_SIDES } from "./toolpath";
+import {
+    type CamOperation,
+    OPERATION_KINDS,
+    type OperationKind,
+    PROFILE_SIDES,
+    ROTARY_OPERATION_KINDS,
+} from "./toolpath";
 import { commandFrames, VFD_PRESETS, VfdSpindle, type VfdTransport } from "./vfd";
 
 type Panel = "ops" | "tools" | "machine" | "spindle";
@@ -216,13 +232,31 @@ export class MillEditor {
     }
 
     private program() {
+        const rot = activeRotary(this.data.machine.rotary);
         return millProgram(
             this.data.operations,
             this.data.tools,
             this.data.machine,
-            this.surface(),
+            rot ? undefined : this.surface(),
             this.data.stock,
+            rot ? (deg) => this.sideSurface(rot, deg) : undefined,
         );
+    }
+
+    /** 4th axis, indexed: the part seen from above turned to a side, kept per angle. */
+    private sideCache: { key: string; mesh: unknown; fields: Map<number, HeightField> } | undefined;
+    private sideSurface(rot: RotarySettings, deg: number): HeightField | undefined {
+        const mesh = this.modelForView();
+        if (!mesh) return undefined;
+        const key = JSON.stringify([this.data.stock, rot]);
+        if (this.sideCache?.key !== key || this.sideCache.mesh !== mesh)
+            this.sideCache = { key, mesh, fields: new Map() };
+        let field = this.sideCache.fields.get(deg);
+        if (!field) {
+            field = sideSurface(mesh, this.data.stock, rot, deg);
+            this.sideCache.fields.set(deg, field);
+        }
+        return field;
     }
 
     /** The part's heights for 3D operations: from the job's body, kept while it and the stock stay. */
@@ -256,7 +290,19 @@ export class MillEditor {
         if (p.knife) this.programText += ` · ✂ ${t("mill.knife.job")}`;
         this.showStatus();
         this.view.setModel(this.modelForView());
-        await this.view.show(this.data, p);
+        const rot = activeRotary(this.data.machine.rotary);
+        if (!rot) {
+            await this.view.show(this.data, p);
+            return;
+        }
+        // 4th axis: the paths shown where they go on the part (as it sits at A 0), round the axis
+        const shown = {
+            ...p,
+            moves: p.moves.map((m) => ({ ...m, moves: toPartFrame(m.moves, rot.axis) })),
+        };
+        const R = rot.diameter / 2;
+        const side = sideStock(this.data.stock, rot);
+        await this.view.show({ ...this.data, stock: { ...side, top: R, bottom: -R } }, shown, rot);
     }
 
     private readonly modeButtons = el("span");
@@ -621,6 +667,7 @@ export class MillEditor {
                 ),
                 button("mill.op.knife", () => this.addKnifeCut(), "mill.op.knife.hint"),
             ),
+            ...this.rotaryOps(),
         );
         this.data.operations.forEach((op, i) => {
             const tool = this.data.tools.find((x) => x.id === op.toolId);
@@ -641,7 +688,9 @@ export class MillEditor {
                 el("span", { className: style.kind, textContent: KIND_ICON[op.kind] ?? "•" }),
                 el("span", {
                     className: style.name,
-                    textContent: `${i + 1}. ${op.name || t(`mill.op.${op.kind}`)} ${op.hidden ? "(откл.)" : ""}`,
+                    textContent: `${i + 1}. ${op.name || t(`mill.op.${op.kind}`)}${
+                        op.indexAngles?.length ? ` · A ${op.indexAngles.join("/")}` : ""
+                    } ${op.hidden ? "(откл.)" : ""}`,
                 }),
                 el(
                     "span",
@@ -663,6 +712,214 @@ export class MillEditor {
         });
         this.shownOp = this.selected;
         return out;
+    }
+
+    /**
+     * «4-я ось»: the two modes apart — indexed (3+1: a 3-axis strategy once per side) and
+     * continuous (wrapping an outline, a helical groove / thread) — and the part put on the axis.
+     */
+    private rotaryOps(): HTMLElement[] {
+        const rot = activeRotary(this.data.machine.rotary);
+        const out: HTMLElement[] = [heading("mill.rotary.ops")];
+        if (!rot) {
+            out.push(
+                el("div", { className: style.muted, textContent: t("mill.rotary.off") }),
+                el(
+                    "div",
+                    { className: style.buttons },
+                    button("mill.rotary.turnOn", () => {
+                        this.data.machine.rotary = {
+                            ...(this.data.machine.rotary ?? defaultRotary()),
+                            enabled: true,
+                        };
+                        this.commit();
+                    }),
+                ),
+            );
+            return out;
+        }
+        let strategy: OperationKind = this.data.model ? "rough3d" : "facing";
+        let angles = "0, 90, 180, 270";
+        const bodies = this.node.document.modelManager.findNodes(
+            (n) => n instanceof ShapeNode && !n.isReferenceGeometry && n.shape.isOk,
+        );
+        let body = this.data.model?.bodyId ?? bodies[0]?.id ?? "";
+        out.push(
+            el("div", { className: style.muted, textContent: t("mill.rotary.index.hint") }),
+            el(
+                "div",
+                { className: style.pair },
+                select(
+                    OPERATION_KINDS.map((k) => ({ value: k, label: t(`mill.op.${k}`) })),
+                    strategy,
+                    (v) => (strategy = v),
+                ),
+                textField(angles, (v) => (angles = v)),
+            ),
+            el(
+                "div",
+                { className: style.buttons },
+                button(
+                    "mill.rotary.index",
+                    () => this.addIndexed(strategy, parseAngles(angles)),
+                    "mill.rotary.index.title",
+                ),
+            ),
+            el("div", { className: style.muted, textContent: t("mill.rotary.wrap.hint") }),
+            el(
+                "div",
+                { className: style.buttons },
+                ...ROTARY_OPERATION_KINDS.map((k) =>
+                    button(`mill.op.${k}`, () => this.addOperation(k), `mill.op.${k}.hint`),
+                ),
+            ),
+        );
+        if (bodies.length > 0)
+            out.push(
+                el(
+                    "div",
+                    { className: style.pair },
+                    select(
+                        bodies.map((b) => ({ value: b.id, label: b.name })),
+                        body,
+                        (v) => (body = v),
+                    ),
+                    button("mill.rotary.place", () => this.placeOnAxis(body, rot), "mill.rotary.place.hint"),
+                ),
+            );
+        return out;
+    }
+
+    /** An operation's 4th-axis fields: its sides (indexed), or the wrap / helix settings. */
+    private rotaryFields(op: CamOperation, edit: (f: () => void) => void): HTMLElement[] {
+        const rot = activeRotary(this.data.machine.rotary);
+        const diameter = () =>
+            row(
+                "mill.rotary.wrapDiameter",
+                numberField(op.wrapDiameter ?? rot?.diameter ?? 0, (v) =>
+                    edit(() => (op.wrapDiameter = v > 0 && v !== rot?.diameter ? v : undefined)),
+                ),
+            );
+        if (op.kind === "wrap4")
+            return [el("div", { className: style.muted, textContent: t("mill.op.wrap4.about") }), diameter()];
+        if (op.kind === "helix4")
+            return [
+                el(
+                    "div",
+                    { className: style.pair },
+                    row(
+                        "mill.rotary.start",
+                        numberField(op.rotaryStart ?? 0, (v) => edit(() => (op.rotaryStart = v))),
+                    ),
+                    row(
+                        "mill.rotary.end",
+                        numberField(op.rotaryEnd ?? 0, (v) => edit(() => (op.rotaryEnd = v))),
+                    ),
+                ),
+                el(
+                    "div",
+                    { className: style.pair },
+                    row(
+                        "mill.pitch",
+                        numberField(op.pitch ?? 2, (v) => edit(() => (op.pitch = Math.max(0.01, v))), {
+                            min: 0.01,
+                        }),
+                    ),
+                    row(
+                        "mill.rotary.starts",
+                        numberField(
+                            op.starts ?? 1,
+                            (v) => edit(() => (op.starts = Math.max(1, Math.round(v)))),
+                            {
+                                min: 1,
+                                step: 1,
+                            },
+                        ),
+                    ),
+                ),
+                row(
+                    "mill.rotary.hand",
+                    select(
+                        (["right", "left"] as const).map((v) => ({
+                            value: v,
+                            label: t(`mill.rotary.hand.${v}`),
+                        })),
+                        op.leftHand ? "left" : "right",
+                        (v) => edit(() => (op.leftHand = v === "left" || undefined)),
+                    ),
+                ),
+                el(
+                    "div",
+                    { className: style.pair },
+                    row(
+                        "mill.rotary.passes",
+                        numberField(
+                            op.passes ?? 0,
+                            (v) => edit(() => (op.passes = v >= 1 ? Math.round(v) : undefined)),
+                            {
+                                min: 0,
+                                step: 1,
+                            },
+                        ),
+                    ),
+                    row(
+                        "mill.springPass",
+                        checkbox(op.springPass === true, (v) => edit(() => (op.springPass = v || undefined))),
+                    ),
+                ),
+                diameter(),
+                el("div", { className: style.muted, textContent: t("mill.op.helix4.about") }),
+            ];
+        if (!rot) return [];
+        return [
+            row(
+                "mill.rotary.sides",
+                textField((op.indexAngles ?? [0]).join(", "), (v) =>
+                    edit(() => {
+                        const a = parseAngles(v);
+                        op.indexAngles = a.length > 0 && !(a.length === 1 && a[0] === 0) ? a : undefined;
+                    }),
+                ),
+            ),
+        ];
+    }
+
+    /** Indexed 3+1: a 3-axis strategy cut at each of the angles. */
+    private addIndexed(kind: OperationKind, angles: number[]) {
+        if ((kind === "rough3d" || kind === "finish3d") && !this.data.model) {
+            PubSub.default.pub("showToast", "mill.op3d.noModel" as never);
+            return;
+        }
+        const before = this.data.operations.length;
+        this.addOperation(kind);
+        const op = this.data.operations[before];
+        if (!op) return;
+        op.indexAngles = angles.length > 0 ? angles : [0];
+        this.commit();
+    }
+
+    /**
+     * «Деталь на ось A»: the body centred on the rotary axis (across it and in Z), from the
+     * stock's start along it; the stock made long and thick enough to hold it.
+     */
+    private placeOnAxis(bodyId: string, rot: RotarySettings) {
+        const mesh = this.bodyMesh(bodyId);
+        if (!mesh) {
+            PubSub.default.pub("showToast", "mill.modelEmpty" as never);
+            return;
+        }
+        const s = this.data.stock;
+        const margin = 2;
+        const start = (rot.axis === "x" ? s.minX : s.minY) + margin;
+        const place = axisPlacement(mesh.position, rot.axis, start);
+        this.data.model = { bodyId, shift: place.shift };
+        if (rot.axis === "x") s.width = Math.max(s.width, place.length + 2 * margin);
+        else s.height = Math.max(s.height, place.length + 2 * margin);
+        const need = Math.ceil(2 * place.radius + 1);
+        if (rot.diameter < need) this.data.machine.rotary = { ...rot, diameter: need };
+        this.modelCache = undefined;
+        this.commit();
+        PubSub.default.pub("showToast", "mill.rotary.placed" as never, Math.ceil(2 * place.radius * 10) / 10);
     }
 
     private moveOp(i: number, d: number) {
@@ -687,6 +944,13 @@ export class MillEditor {
     }
 
     private addOperation(kind: OperationKind) {
+        if (
+            (ROTARY_OPERATION_KINDS as readonly string[]).includes(kind) &&
+            !activeRotary(this.data.machine.rotary)
+        ) {
+            PubSub.default.pub("showToast", "mill.rotary.off" as never);
+            return;
+        }
         if ((kind === "rough3d" || kind === "finish3d") && !this.data.model) {
             // a 3D operation follows a body: one is read first («Распознать деталь»)
             PubSub.default.pub("showToast", "mill.op3d.noModel" as never);
@@ -750,9 +1014,11 @@ export class MillEditor {
             // a new pocket clears adaptively by default (turned off in its panel)
             adaptive: kind === "pocket" ? true : undefined,
         };
-        if (kind === "rough3d" || kind === "finish3d") return op;
+        const rot = activeRotary(this.data.machine.rotary);
+        if (rot) this.rotaryDefaults(op, rot);
+        if (kind === "rough3d" || kind === "finish3d" || kind === "helix4") return op;
         if (kind === "facing") {
-            const s = this.data.stock;
+            const s = rot ? sideStock(this.data.stock, rot) : this.data.stock;
             op.rings = [
                 [
                     { x: s.minX, y: s.minY },
@@ -766,6 +1032,26 @@ export class MillEditor {
             if (shape) this.useShape(op, shape.id);
         }
         return op;
+    }
+
+    /** A new operation in a 4th-axis job: its depths from the stock's radius, a thread's span. */
+    private rotaryDefaults(op: CamOperation, rot: RotarySettings) {
+        const R = rot.diameter / 2;
+        const s = this.data.stock;
+        if (op.kind === "rough3d" || op.kind === "finish3d") op.depth = R;
+        if (op.kind === "wrap4") op.depth = 0.5;
+        if (op.kind === "helix4") {
+            const start = rot.axis === "x" ? s.minX : s.minY;
+            const length = rot.axis === "x" ? s.width : s.height;
+            Object.assign(op, {
+                depth: 1,
+                pitch: 2,
+                starts: 1,
+                passes: 4,
+                rotaryStart: start,
+                rotaryEnd: start + Math.min(20, length),
+            });
+        }
     }
 
     private pushOperation(op: CamOperation) {
@@ -837,7 +1123,7 @@ export class MillEditor {
                         : `⚠ ${t("mill.knife.refused", t(`mill.op.${op.kind}`))}`,
                 }),
             );
-        if (op.kind !== "facing" && op.kind !== "rough3d" && op.kind !== "finish3d")
+        if (op.kind !== "facing" && op.kind !== "rough3d" && op.kind !== "finish3d" && op.kind !== "helix4")
             rows.push(
                 row(
                     "mill.shape",
@@ -857,6 +1143,7 @@ export class MillEditor {
                 numberField(op.depth, (v) => edit(() => (op.depth = Math.max(0, v))), { min: 0 }),
             ),
         );
+        rows.push(...this.rotaryFields(op, edit));
         if (op.kind === "rough3d" || op.kind === "finish3d") {
             rows.push(
                 el("div", { className: style.muted, textContent: t("mill.op3d.from") }),
@@ -1437,7 +1724,67 @@ export class MillEditor {
                     numberField(m.rapidFeed, (v) => edit(() => (m.rapidFeed = Math.max(1, v)))),
                 ),
             ),
+            ...this.rotaryPanel(),
         ];
+    }
+
+    /** «4-я ось (A)»: the chuck on the table — on / off, along X or Y, the stock's diameter, A's sign, feed mode. */
+    private rotaryPanel(): HTMLElement[] {
+        const m = this.data.machine;
+        const r = m.rotary ?? defaultRotary();
+        const edit = (f: (r: RotarySettings) => void) => {
+            f(r);
+            m.rotary = r;
+            this.commit();
+        };
+        const out: HTMLElement[] = [
+            heading("mill.rotary"),
+            row(
+                "mill.rotary.enabled",
+                checkbox(r.enabled, (v) => edit((x) => (x.enabled = v))),
+            ),
+        ];
+        if (!r.enabled) {
+            out.push(el("div", { className: style.muted, textContent: t("mill.rotary.hint") }));
+            return out;
+        }
+        out.push(
+            el(
+                "div",
+                { className: style.pair },
+                row(
+                    "mill.rotary.axis",
+                    select(
+                        (["x", "y"] as const).map((v) => ({ value: v, label: t(`mill.rotary.axis.${v}`) })),
+                        r.axis,
+                        (v) => edit((x) => (x.axis = v)),
+                    ),
+                ),
+                row(
+                    "mill.rotary.diameter",
+                    numberField(r.diameter, (v) => edit((x) => (x.diameter = Math.max(0.1, v))), {
+                        min: 0.1,
+                    }),
+                ),
+            ),
+            row(
+                "mill.rotary.feedMode",
+                select(
+                    (["g93", "g94"] as const).map((v) => ({
+                        value: v,
+                        label: t(`mill.rotary.feedMode.${v}`),
+                    })),
+                    r.feedMode ?? "g93",
+                    (v) => edit((x) => (x.feedMode = v)),
+                ),
+            ),
+            row(
+                "mill.rotary.reverse",
+                checkbox(r.reverse === true, (v) => edit((x) => (x.reverse = v || undefined))),
+            ),
+            el("div", { className: style.muted, textContent: t("mill.rotary.zero") }),
+        );
+        return out;
     }
 
     private spindlePanel(): HTMLElement[] {

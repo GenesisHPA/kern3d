@@ -14,8 +14,9 @@ import {
 import { defaultMillMachine, type MillMachine, POST_KINDS } from "./camGcode";
 import { type CamTool, defaultTools, parseTool } from "./camTools";
 import type { Pt } from "./offset";
+import { parseRotary } from "./rotary";
 import type { Stock } from "./simulate";
-import { type CamOperation, OPERATION_KINDS, PROFILE_SIDES } from "./toolpath";
+import { type CamOperation, OPERATION_KINDS, PROFILE_SIDES, ROTARY_OPERATION_KINDS } from "./toolpath";
 import { defaultVfd, type VfdSettings } from "./vfd";
 
 /** A milling job: the stock, the operations in order, the tools they use, the machine. */
@@ -62,7 +63,10 @@ export function parseOperation(raw: any): CamOperation | undefined {
     return {
         id: typeof raw.id === "string" ? raw.id : Id.generate(),
         name: typeof raw.name === "string" ? raw.name : "",
-        kind: OPERATION_KINDS.includes(raw.kind) ? raw.kind : "profile",
+        kind:
+            OPERATION_KINDS.includes(raw.kind) || ROTARY_OPERATION_KINDS.includes(raw.kind)
+                ? raw.kind
+                : "profile",
         toolId: typeof raw.toolId === "string" ? raw.toolId : "",
         depth: Math.max(0, num(raw.depth, 3)),
         stepDown: opt(raw.stepDown),
@@ -105,6 +109,15 @@ export function parseOperation(raw: any): CamOperation | undefined {
         pitch: opt(raw.pitch),
         chamferWidth: opt(raw.chamferWidth),
         shapeId: typeof raw.shapeId === "string" ? raw.shapeId : undefined,
+        indexAngles: Array.isArray(raw.indexAngles)
+            ? raw.indexAngles.filter((v: unknown) => typeof v === "number" && Number.isFinite(v))
+            : undefined,
+        wrapDiameter: opt(raw.wrapDiameter),
+        rotaryStart: opt(raw.rotaryStart),
+        rotaryEnd: opt(raw.rotaryEnd),
+        starts: opt(raw.starts),
+        leftHand: raw.leftHand === true ? true : undefined,
+        passes: opt(raw.passes),
     } as CamOperation;
 }
 
@@ -148,6 +161,7 @@ export function parseMillJob(json: string | undefined): MillJob {
                 height: num(m.height, base.machine.height),
                 coolant: m.coolant === true,
                 arcs: m.arcs !== false,
+                rotary: parseRotary(m.rotary),
             },
             vfd: { ...base.vfd, ...(typeof raw?.vfd === "object" ? raw.vfd : {}) },
             shapes: Array.isArray(raw?.shapes)

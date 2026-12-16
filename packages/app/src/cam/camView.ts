@@ -8,7 +8,8 @@ import type { MillProgram } from "./camGcode";
 import { KNIFE_BLADE, KNIFE_HOLDER, toolProfile } from "./camToolShape";
 import { type CamTool, isKnife, knifeOf } from "./camTools";
 import { bladeTrace } from "./dragKnife";
-import { MillSimulation } from "./simulate";
+import type { RotarySettings } from "./rotary";
+import { MillSimulation, type Stock } from "./simulate";
 import type { CamOperation, MillMove } from "./toolpath";
 
 /** One colour per operation kind, the same as the operation cards. */
@@ -24,6 +25,8 @@ export const OP_COLORS: Record<string, number> = {
     thread: 0x868e96,
     rough3d: 0xa9e34b,
     finish3d: 0x22b8cf,
+    wrap4: 0xf783ac,
+    helix4: 0xfab005,
 };
 const RAPID = 0xff6b6b;
 const PLUNGE = 0xffd43b;
@@ -397,7 +400,7 @@ export class CamView {
     }
 
     /** A new program: the stock fresh, the paths drawn, the cutter at the start. */
-    async show(job: MillJob, program: MillProgram) {
+    async show(job: MillJob, program: MillProgram, rotary?: RotarySettings) {
         await this.init();
         const THREE = this.three!;
         const scene = this.scene!;
@@ -447,6 +450,13 @@ export class CamView {
             ],
         );
         world.add(walls);
+        if (rotary) {
+            // 4th axis: no material removal shown — the stock a see-through cylinder round the
+            // axis, the paths where they go on the part (as it sits at A 0)
+            this.stockMesh.visible = false;
+            walls.visible = false;
+            this.buildRotaryStock(world, st, rotary);
+        }
         // the machine table: a grid under the stock, the work zero marked
         const span = Math.max(st.width, st.height) * 1.6;
         const step = span > 400 ? 50 : span > 100 ? 10 : 5;
@@ -488,7 +498,7 @@ export class CamView {
             edges.renderOrder = 4;
             world.add(edges);
         }
-        this.buildSketch(world, job);
+        if (!rotary) this.buildSketch(world, job);
         this.buildPaths(world);
         this.buildKnifeCuts(world, program, job.stock.top);
 
@@ -508,6 +518,12 @@ export class CamView {
         world.add(this.glow);
         this.buildChips(world);
         this.buildCutter(this.moves[0]?.tool);
+        // the cutter stays vertical over a turning part: not drawn round the part frame
+        if (rotary) {
+            this.cutter.visible = false;
+            this.glow.visible = false;
+            if (this.chips) this.chips.visible = false;
+        }
         this.timeline.max = String(this.moves.length);
         this.timelineTrack();
         if (first) this.fit();
@@ -590,6 +606,49 @@ export class CamView {
         );
         front.renderOrder = 2;
         group.add(behind, front);
+    }
+
+    /** The rotary stock: a cylinder of the job's diameter along the axis, and the axis' line. */
+    private buildRotaryStock(world: Three.Group, st: Stock, rotary: RotarySettings) {
+        const THREE = this.three!;
+        const R = rotary.diameter / 2;
+        const alongX = rotary.axis === "x";
+        const length = alongX ? st.width : st.height;
+        const centre = alongX ? st.minX + st.width / 2 : st.minY + st.height / 2;
+        const g = new THREE.CylinderGeometry(R, R, length, 64, 1, true);
+        if (alongX) g.rotateZ(Math.PI / 2);
+        g.translate(alongX ? centre : 0, alongX ? 0 : centre, 0);
+        const cylinder = new THREE.Mesh(
+            g,
+            new THREE.MeshStandardMaterial({
+                color: 0xb98b55,
+                transparent: true,
+                opacity: 0.18,
+                depthWrite: false,
+                roughness: 0.9,
+                side: THREE.DoubleSide,
+            }),
+        );
+        cylinder.renderOrder = 2;
+        world.add(cylinder);
+        const ends = new THREE.LineSegments(
+            new THREE.EdgesGeometry(g, 30),
+            new THREE.LineBasicMaterial({ color: 0xd9a96a, transparent: true, opacity: 0.6 }),
+        );
+        world.add(ends);
+        const a = alongX ? st.minX - 10 : st.minY - 10;
+        const b = alongX ? st.minX + st.width + 10 : st.minY + st.height + 10;
+        const line = new THREE.BufferGeometry().setFromPoints(
+            alongX
+                ? [new THREE.Vector3(a, 0, 0), new THREE.Vector3(b, 0, 0)]
+                : [new THREE.Vector3(0, a, 0), new THREE.Vector3(0, b, 0)],
+        );
+        const axis = new THREE.Line(
+            line,
+            new THREE.LineDashedMaterial({ color: 0xff922b, dashSize: 3, gapSize: 2 }),
+        );
+        axis.computeLineDistances();
+        world.add(axis);
     }
 
     /** Paths per kind, a faint full copy (to come) and a bright copy drawn up to the progress. */
