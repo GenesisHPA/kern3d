@@ -1666,10 +1666,10 @@ body {
 }
 /* a lower DRO: the machine position sits on the value's line, to its left */
 .screen:not([data-layout="landscape"]) {
-    grid-template-rows: calc(var(--u) * 5.5) calc(var(--u) * 19) 1fr calc(var(--u) * 21) calc(var(--u) * 32) calc(var(--u) * 9);
+    grid-template-rows: calc(var(--u) * 5.5) calc(var(--u) * 19) 1fr calc(var(--u) * 14) calc(var(--u) * 32) calc(var(--u) * 9);
 }
 .screen.rotary:not([data-layout="landscape"]) {
-    grid-template-rows: calc(var(--u) * 5.5) calc(var(--u) * 24) 1fr calc(var(--u) * 21) calc(var(--u) * 32) calc(var(--u) * 9);
+    grid-template-rows: calc(var(--u) * 5.5) calc(var(--u) * 24) 1fr calc(var(--u) * 14) calc(var(--u) * 32) calc(var(--u) * 9);
 }
 .screen:not([data-layout="landscape"]) .dro {
     padding: calc(var(--u) * 1.1) calc(var(--u) * 2.4);
@@ -2114,4 +2114,59 @@ body {
 }
 .screen:not([data-layout="landscape"]) .clock {
     font-size: calc(var(--u) * 1.9);
+}
+
+/* portrait: a flat job card — no «Задание» label, the frame/from-line buttons right of the times */
+.screen:not([data-layout="landscape"]) .job {
+    grid-template-columns: calc(var(--u) * 10) minmax(0, 1fr) calc(var(--u) * 11);
+    gap: calc(var(--u) * 1.6);
+    padding: calc(var(--u) * 1) calc(var(--u) * 2);
+}
+.screen:not([data-layout="landscape"]) .ring {
+    width: calc(var(--u) * 10);
+    height: calc(var(--u) * 10);
+}
+.screen:not([data-layout="landscape"]) .ring .pct {
+    font-size: calc(var(--u) * 2.5);
+}
+.screen:not([data-layout="landscape"]) .jobinfo {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: calc(var(--u) * 1.2);
+    align-items: center;
+}
+.screen:not([data-layout="landscape"]) .jobinfo .label {
+    display: none;
+}
+.screen:not([data-layout="landscape"]) .jobinfo .name {
+    grid-column: 1 / -1;
+    font-size: calc(var(--u) * 2.2);
+    margin: 0 0 calc(var(--u) * 0.3);
+}
+.screen:not([data-layout="landscape"]) .jobinfo .t {
+    font-size: calc(var(--u) * 1.6);
+    line-height: 1.35;
+    min-width: 0;
+}
+.screen:not([data-layout="landscape"]) .jobTools {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    margin-top: 0;
+    gap: calc(var(--u) * 0.6);
+}
+.screen:not([data-layout="landscape"]) .jobBtn {
+    height: calc(var(--u) * 3.2);
+    font-size: calc(var(--u) * 1.5);
+}
+.screen:not([data-layout="landscape"]) .gauge {
+    height: calc(var(--u) * 11);
+}
+.screen:not([data-layout="landscape"]) .gauge .rpm {
+    bottom: calc(var(--u) * 0.6);
+}
+.screen:not([data-layout="landscape"]) .gauge .rpm b {
+    font-size: calc(var(--u) * 2.4);
+}
+.screen:not([data-layout="landscape"]) .gauge .rpm span {
+    font-size: calc(var(--u) * 1.3);
 }
