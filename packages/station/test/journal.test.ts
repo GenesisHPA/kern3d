@@ -42,4 +42,31 @@ describe("journal", () => {
         expect(log.filter((l) => l.includes("Авария сервопривода")).length).toBe(1);
         expect(log.at(-1)).toBe("warn: Контроллер отключён");
     });
+
+    test("a controller that sends no status for 5 s is closed, to be opened again", async () => {
+        let clock = 0;
+        let closed = 0;
+        let feed: (text: string) => void = () => {};
+        const machine = new StationMachine(
+            async (onData) => {
+                feed = onData;
+                return { write: async () => {}, close: async () => void closed++ };
+            },
+            () => clock,
+        );
+        const log: string[] = [];
+        machine.onLog((_, text) => log.push(text));
+        await machine.connect();
+        clock = 4000;
+        feed("<Idle|MPos:0.000,0.000,0.000|FS:0,0>\r\n");
+        clock = 8500;
+        await new Promise((r) => setTimeout(r, 450));
+        expect(closed).toBe(0);
+        expect(machine.connected).toBe(true);
+        clock = 9500;
+        await new Promise((r) => setTimeout(r, 450));
+        expect(closed).toBe(1);
+        expect(machine.connected).toBe(false);
+        expect(log).toContain("Контроллер не отвечает 5 с — переподключение");
+    });
 });

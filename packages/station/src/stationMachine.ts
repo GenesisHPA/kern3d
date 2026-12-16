@@ -222,6 +222,8 @@ export class StationMachine {
     private checkLock = false;
     /** The last Pn: seen: an e-stop or a drive alarm going on is written to the journal. */
     private lastPins = "";
+    /** When the controller last sent a status report (or the port was opened). */
+    private lastStatusAt = 0;
 
     constructor(
         private readonly connectWith: Connect,
@@ -302,10 +304,27 @@ export class StationMachine {
         // the port was opened) — see onEvent
         this.askedStartup = false;
         controller.send("$I", true);
-        this.poll = setInterval(() => void this.grbl?.realtime(REALTIME.status), 200);
+        this.lastStatusAt = this.now();
+        this.poll = setInterval(() => this.pollStatus(), 200);
         this.log("info", "Контроллер подключён");
         this.changed();
         return true;
+    }
+
+    /**
+     * «?» five times a second. No report for 5 s: the port is closed and opened again by the
+     * reconnect timer — a CP2102 opened in the first seconds after the cable goes in sometimes
+     * comes up at the wrong speed (the board talks, the page reads noise) and stayed «Unknown».
+     */
+    private pollStatus() {
+        if (!this.grbl) return;
+        if (this.now() - this.lastStatusAt > STATUS_TIMEOUT) {
+            this.log("warn", "Контроллер не отвечает 5 с — переподключение");
+            this.lastStatusAt = this.now();
+            void this.disconnect();
+            return;
+        }
+        void this.grbl.realtime(REALTIME.status);
     }
 
     async disconnect() {
@@ -353,6 +372,7 @@ export class StationMachine {
             // a reset drops the tool length offset; the tool in the spindle still needs it
             if (this.offset !== 0) this.grbl?.send(applyOffsetLines(this.offset)[0], true);
         } else if (e.type === "status") {
+            this.lastStatusAt = this.now();
             const state = e.status.state;
             const pins = e.status.pins ?? "";
             if (pins.includes("E") && !this.lastPins.includes("E"))
@@ -1143,3 +1163,6 @@ function minutes(ms: number): string {
         ? `${h}:${p(Math.floor((t % 3600) / 60))}:${p(t % 60)}`
         : `${Math.floor(t / 60)}:${p(t % 60)}`;
 }
+
+/** No status report for this long (ms): the link is reopened. */
+const STATUS_TIMEOUT = 5000;
