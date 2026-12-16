@@ -5,7 +5,6 @@ import type { Axis } from "@chili3d/app/src/cam/machineControl";
 import type { BtApi } from "./btPanel";
 import { grblAlarmText, grblErrorText } from "./grblText";
 import { MapView, type Stock, savedStock, saveStock, stockBox } from "./machineMap";
-import { padEnabled, setPadEnabled } from "./padMap";
 import { ProbePanel } from "./probePanel";
 import { rotary } from "./rotary";
 import { scrollArrows } from "./scrollArrows";
@@ -212,7 +211,6 @@ export class StationUi {
             link,
             this.ref("state", h("div", { class: "chip" })),
             this.ref("toolChip", h("div", { class: "chip toolChip" })),
-            this.padToggle(),
             h("div", { class: "sp" }),
             this.netChip(),
             this.ref("clock", h("div", { class: "clock" })),
@@ -234,44 +232,16 @@ export class StationUi {
             if (!n) chip.textContent = "⚠ нет связи со станцией";
             else if (n.kind === "none") chip.textContent = "⚠ Нет сети";
             else {
+                // what matters first (the signal), then the network, the address last: a narrow
+                // top bar cuts from the end
                 const icon = n.kind === "ethernet" ? "🔌" : "📶";
-                const level = n.kind === "wifi" && n.signal ? ` ${n.signal}%` : "";
-                chip.textContent = `${icon} ${n.name}${level} · ${n.ip}`;
+                const main = n.kind === "wifi" && n.signal ? `${icon} ${n.signal}%` : `${icon} ${n.name}`;
+                const more = n.kind === "wifi" && n.signal ? ` · ${n.name} · ${n.ip}` : ` · ${n.ip}`;
+                chip.replaceChildren(h("span", {}, main), h("span", { class: "more" }, more));
             }
         };
         void update();
         setInterval(() => void update(), 5000);
-        return chip;
-    }
-
-    /**
-     * The gamepad on or off. Off: the station ignores it and drops it over Bluetooth (its battery
-     * rests); on: the paired gamepads are called back.
-     */
-    private padToggle() {
-        const chip = this.ref("padToggle", h("button", { class: "chip padToggle" }));
-        const show = () => {
-            const on = padEnabled();
-            chip.classList.toggle("on", on);
-            chip.textContent = on ? "🎮 вкл" : "🎮 выкл";
-        };
-        show();
-        chip.onclick = async () => {
-            const on = !padEnabled();
-            setPadEnabled(on);
-            show();
-            const pads =
-                (await this.bt.status().catch(() => undefined))?.devices.filter((d) => d.gamepad) ?? [];
-            if (on) {
-                const paired = pads.filter((d) => d.paired && !d.connected);
-                this.toast(paired.length > 0 ? "🎮 Джойстик включён — подключаю…" : "🎮 Джойстик включён");
-                for (const d of paired) void this.bt.connect(d.mac).catch(() => {});
-            } else {
-                this.toast("🎮 Джойстик выключен");
-                for (const d of pads.filter((x) => x.connected))
-                    void this.bt.disconnect(d.mac).catch(() => {});
-            }
-        };
         return chip;
     }
 
@@ -941,9 +911,8 @@ export class StationUi {
             : s.jobState === "paused"
               ? "▶ Продолжить"
               : "▶ Старт";
-        this.el["toolChip"].textContent = s.tool
-            ? `🛠 T${s.tool.tool}${s.tool.name ? ` · ${s.tool.name}` : ""}`
-            : "🛠 фреза не указана";
+        const [toolMain, toolMore] = s.tool ? toolChipText(s.tool) : ["🛠 фреза не указана", ""];
+        this.el["toolChip"].replaceChildren(h("span", {}, toolMain), h("span", { class: "more" }, toolMore));
         this.el["toolChip"].classList.toggle("unknown", !s.tool);
         this.renderJob(s);
         this.renderQueue(s);
@@ -1151,4 +1120,15 @@ export class StationUi {
             } else this.view.draw();
         }
     }
+}
+
+/**
+ * The tool chip in two parts: what always shows («🛠 T2 Ø6») and the name after it (« · Фреза 6 мм»),
+ * which the narrow portrait top bar leaves out.
+ */
+export function toolChipText(tool: { tool: number; name?: string }): [string, string] {
+    const name = tool.name?.trim() ?? "";
+    const dia = /Ø\s*([\d.]+)/.exec(name)?.[1] ?? /([\d.]+)\s*мм/.exec(name)?.[1];
+    const rest = name.replace(/\s*Ø\s*[\d.]+\s*$/, "").trim();
+    return [`🛠 T${tool.tool}${dia ? ` Ø${dia}` : ""}`, rest ? ` · ${rest}` : ""];
 }

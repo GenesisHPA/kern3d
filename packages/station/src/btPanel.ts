@@ -1,6 +1,8 @@
 // Part of the Chili3d Project, under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
+import { padEnabled, setPadEnabled } from "./padMap";
+
 /** A Bluetooth device as the station server sees it (station_server.py, GET /api/bt). */
 export interface BtDevice {
     mac: string;
@@ -158,6 +160,7 @@ export class BtPanel {
         const bar = h("div", "sectionBar");
         bar.append(this.info, scan);
         host.append(
+            this.padSwitch(),
             bar,
             h(
                 "p",
@@ -167,6 +170,48 @@ export class BtPanel {
             this.list,
             this.pad,
         );
+    }
+
+    /**
+     * The gamepad on or off. Off: the station ignores it and drops it over Bluetooth (its battery
+     * rests); on: the paired gamepads are called back.
+     */
+    private padSwitch(): HTMLElement {
+        const row = h("div", "padSwitch");
+        const label = h("div", "padSwitchText");
+        const button = h("button", "sheetBtn");
+        const show = () => {
+            const on = padEnabled();
+            row.classList.toggle("on", on);
+            label.replaceChildren(
+                document.createTextNode(on ? "🎮 Джойстик включён" : "🎮 Джойстик выключен"),
+                h(
+                    "small",
+                    "",
+                    on ? "Станок слушается джойстика" : "Станция его не слушает и отключает по Bluetooth",
+                ),
+            );
+            button.textContent = on ? "Выключить" : "Включить";
+        };
+        show();
+        button.onclick = async () => {
+            const on = !padEnabled();
+            setPadEnabled(on);
+            show();
+            const pads =
+                (await this.api.status().catch(() => undefined))?.devices.filter((d) => d.gamepad) ?? [];
+            if (on) {
+                const paired = pads.filter((d) => d.paired && !d.connected);
+                this.toast(paired.length > 0 ? "🎮 Джойстик включён — подключаю…" : "🎮 Джойстик включён");
+                for (const d of paired) void this.api.connect(d.mac).catch(() => {});
+            } else {
+                this.toast("🎮 Джойстик выключен");
+                for (const d of pads.filter((x) => x.connected))
+                    void this.api.disconnect(d.mac).catch(() => {});
+            }
+        };
+        row.append(label, button);
+        return row;
     }
 
     show() {
