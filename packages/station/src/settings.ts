@@ -421,6 +421,11 @@ export class SettingsSheet {
             (value) => {
                 localStorage.setItem(LAYOUT_KEY, value);
                 this.onLayout(value);
+                // «Вертикально»/«Горизонтально» also turn the picture when the screen has the other
+                // shape: a portrait panel on a wide screen is only a narrow column in the middle
+                if (value !== "auto" && resolveLayout("auto") !== value) {
+                    void this.display.rotate(value === "landscape" ? 0 : 90).then(setRotate);
+                }
             },
         );
         setLayout(savedLayout());
@@ -431,7 +436,13 @@ export class SettingsSheet {
                 [180, "180°"],
                 [270, "270°"],
             ],
-            (value) => void this.display.rotate(value).then(setRotate),
+            (value) => {
+                // a new turn changes the screen's shape: the layout follows it again
+                localStorage.setItem(LAYOUT_KEY, "auto");
+                setLayout("auto");
+                this.onLayout("auto");
+                void this.display.rotate(value).then(setRotate);
+            },
         );
         void this.display.rotation().then(setRotate, () => {});
         const [viewRow, setView] = choices<JobView>(
@@ -458,7 +469,7 @@ export class SettingsSheet {
             h(
                 "p",
                 "hint",
-                "«Авто» выбирает по форме экрана: широкий — горизонтальная, высокий — вертикальная.",
+                "«Авто» выбирает по форме экрана: широкий — горизонтальная, высокий — вертикальная. «Вертикально»/«Горизонтально» при надобности сами поворачивают изображение.",
             ),
             h("div", "label", "Поворот изображения"),
             rotateRow,
