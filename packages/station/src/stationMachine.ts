@@ -29,6 +29,8 @@ import {
     REALTIME,
 } from "@chili3d/app/src/laser/grblController";
 import { estimateSeconds, type ProgramPath, programLines, programPath } from "./gcodePath";
+import { grblAlarmText, grblErrorText } from "./grblText";
+import { controllerMessage, type LogLevel } from "./journal";
 import {
     type MachineSettings,
     machineSettings,
@@ -191,6 +193,10 @@ export class StationMachine {
     private current?: StationJob;
     private readonly jobs: StationJob[] = [];
     private readonly listeners = new Set<() => void>();
+    private readonly logListeners = new Set<(level: LogLevel, text: string) => void>();
+    /** FluidNC's start-up messages ($SS) being gathered after a connect, till the timer ends it. */
+    private startup?: { level: LogLevel; text: string }[];
+    private askedStartup = false;
     private run?: Run;
     private change?: ToolChange;
     private changeWait?: { resolve: () => void; reject: (e: Error) => void };
@@ -227,6 +233,16 @@ export class StationMachine {
 
     private changed() {
         for (const l of this.listeners) l();
+    }
+
+    /** What goes into the journal (⚙ → Журнал): alarms, errors, FluidNC messages, link, jobs. */
+    onLog(listener: (level: LogLevel, text: string) => void): () => void {
+        this.logListeners.add(listener);
+        return () => this.logListeners.delete(listener);
+    }
+
+    private log(level: LogLevel, text: string) {
+        for (const l of this.logListeners) l(level, text);
     }
 
     get connected(): boolean {
@@ -280,7 +296,12 @@ export class StationMachine {
         this.homed = false;
         // what the machine is: travel, homing, limits ($$; again after every reset)
         controller.send("$$", true);
+        // which firmware: FluidNC is then asked for its start-up messages (they went by before
+        // the port was opened) — see onEvent
+        this.askedStartup = false;
+        controller.send("$I", true);
         this.poll = setInterval(() => void this.grbl?.realtime(REALTIME.status), 200);
+        this.log("info", "Контроллер подключён");
         this.changed();
         return true;
     }
@@ -291,6 +312,7 @@ export class StationMachine {
     }
 
     private dropped() {
+        if (this.grbl) this.log("warn", "Контроллер отключён");
         if (this.poll) clearInterval(this.poll);
         this.poll = undefined;
         this.grbl = undefined;
@@ -300,12 +322,26 @@ export class StationMachine {
 
     private onEvent(e: GrblEvent) {
         if (e.type === "in") {
+            if (!this.askedStartup && /FluidNC/.test(e.text) && e.text.startsWith("[VER")) {
+                this.askedStartup = true;
+                this.startup = [];
+                this.grbl?.send("$SS", true);
+                setTimeout(() => this.endStartup(), 2500);
+            }
+            const message = controllerMessage(e.text);
+            if (message && this.startup) this.startup.push(message);
+            else if (message) this.log(message.level, message.text);
             if (readSetting(this.settings, e.text)) this.changed();
             return;
         }
-        if (e.type === "alarm") this.alarm = e.code;
-        else if (e.type === "error") this.lastError = `error:${e.code} ${e.line}`;
-        else if (e.type === "welcome") {
+        if (e.type === "alarm") {
+            this.alarm = e.code;
+            this.log("error", `Тревога ${e.code}: ${grblAlarmText(e.code)}`);
+        } else if (e.type === "error") {
+            this.lastError = `error:${e.code} ${e.line}`;
+            this.log("error", `Ошибка: ${grblErrorText(this.lastError)}`);
+        } else if (e.type === "welcome") {
+            this.log("info", `Контроллер перезапущен: ${e.version}`);
             this.alarm = undefined;
             this.firmware = e.version;
             this.resetAt = undefined;
@@ -341,6 +377,24 @@ export class StationMachine {
         this.changed();
     }
 
+    /**
+     * The start-up errors and warnings into the journal, once: the same set again (another
+     * connect, nothing changed on the board) is not written twice.
+     */
+    private endStartup() {
+        const lines = this.startup ?? [];
+        this.startup = undefined;
+        const key = lines.map((l) => `${l.level}:${l.text}`).join("\n");
+        const KEY = "kern3d.station.startupLog";
+        let last: string | null = null;
+        try {
+            last = localStorage.getItem(KEY);
+            localStorage.setItem(KEY, key);
+        } catch {}
+        if (key === last) return;
+        for (const l of lines) this.log(l.level, `При запуске: ${l.text}`);
+    }
+
     private finishJob(state: JobState) {
         const run = this.run;
         if (state === "done" && run && run.end < run.code.length) {
@@ -358,7 +412,17 @@ export class StationMachine {
         if (state !== "done" && run) {
             const line = this.snapshot().doneLine;
             this.interrupted = line >= 0 ? { jobId: run.job.id, name: run.job.name, line } : undefined;
-        } else if (state === "done") this.interrupted = undefined;
+            const at = line >= 0 ? `, строка ${line + 1}` : "";
+            if (state === "error") this.log("error", `Задание «${run.job.name}» прервано ошибкой${at}`);
+            else this.log("warn", `Задание «${run.job.name}» остановлено${at}`);
+        } else if (state === "done") {
+            this.interrupted = undefined;
+            if (run)
+                this.log(
+                    "info",
+                    `Задание «${run.job.name}» выполнено за ${minutes(this.now() - this.started)}`,
+                );
+        }
         if (state === "done" && this.current) {
             const i = this.jobs.findIndex((j) => j.id === this.current!.id);
             if (i >= 0) this.jobs.splice(i, 1);
@@ -579,6 +643,12 @@ export class StationMachine {
     private async toolChange(change: ToolChange, from: number) {
         const grbl = this.grbl;
         if (!grbl) return;
+        this.log(
+            "info",
+            change.kind === "planned"
+                ? `Смена фрезы: T${change.tool ?? "?"}${change.name ? ` ${change.name}` : ""}`
+                : "Аварийная смена фрезы",
+        );
         this.change = change;
         this.changed();
         try {
@@ -602,7 +672,9 @@ export class StationMachine {
             if (this.run) this.sendFrom(from);
             this.changed();
         } catch (e) {
-            if (this.change) this.stage("failed", e instanceof Error ? e.message : String(e));
+            const why = e instanceof Error ? e.message : String(e);
+            this.log("error", `Смена фрезы не удалась: ${why}`);
+            if (this.change) this.stage("failed", why);
         }
     }
 
@@ -819,6 +891,7 @@ export class StationMachine {
         const from = program.src.findIndex((s) => s >= line);
         if (from < 0) return false;
         this.run = { job: this.current, ...program, from: 0, end: 0, sentCode: [] };
+        this.log("info", `Старт со строки ${line + 1}: «${this.current.name}»`);
         const tool = this.toolAt(line);
         if (tool) this.tool = tool;
         this.started = this.now();
@@ -890,6 +963,7 @@ export class StationMachine {
         const program = jobProgram(this.current.lines);
         if (program.code.length === 0) return false;
         this.run = { job: this.current, ...program, from: 0, end: 0, sentCode: [] };
+        this.log("info", `Старт: «${this.current.name}»`);
         // the program's first tool is the one in the spindle (it is what the work was set up with)
         if (program.tools[0] && program.changes[0]?.at !== 0) this.tool = program.tools[0];
         this.started = this.now();
@@ -1050,4 +1124,14 @@ export class StationMachine {
                 : { 10: OVERRIDE.spindlePlus10, [-10]: OVERRIDE.spindleMinus10, 0: OVERRIDE.spindleReset };
         void this.grbl?.realtime(bytes[delta]);
     }
+}
+
+/** A duration as «12:34» (minutes and seconds) or «1:02:03». */
+function minutes(ms: number): string {
+    const t = Math.max(0, Math.round(ms / 1000));
+    const p = (n: number) => String(n).padStart(2, "0");
+    const h = Math.floor(t / 3600);
+    return h > 0
+        ? `${h}:${p(Math.floor((t % 3600) / 60))}:${p(t % 60)}`
+        : `${Math.floor(t / 60)}:${p(t % 60)}`;
 }

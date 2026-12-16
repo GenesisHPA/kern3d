@@ -2,6 +2,8 @@
 // See LICENSE file in the project root for full license information.
 
 import { type BtApi, BtPanel } from "./btPanel";
+import type { Journal } from "./journal";
+import { JournalPanel } from "./journalPanel";
 import { padHelp } from "./padHelp";
 import { PadPanel } from "./padPanel";
 import { RotaryPanel } from "./rotaryPanel";
@@ -187,6 +189,7 @@ export class SettingsSheet {
         private readonly onLayout: (layout: Layout) => void,
         toast: (text: string) => void,
         machine: StationMachine,
+        journal: Journal,
     ) {
         const close = h("button", "sheetClose", "✕");
         close.onclick = () => this.hide();
@@ -253,6 +256,15 @@ export class SettingsSheet {
             travelEl,
             () => travelPanel.show(),
             () => travelPanel.hide(),
+        );
+        const logEl = h("div", "section");
+        const logPanel = new JournalPanel(logEl, journal);
+        this.add(
+            "log",
+            "Журнал",
+            logEl,
+            () => logPanel.show(),
+            () => logPanel.hide(),
         );
         const helpEl = h("div", "section");
         this.add("help", "Справка", helpEl, () => helpEl.replaceChildren(padHelp()));

@@ -23,12 +23,13 @@ function rig() {
         },
         () => clock,
     );
-    // the «$$» the machine asks on connect (travel, homing) is answered at once, and left out of
-    // the lines the tests look at
+    // the «$$» and «$I» the machine asks on connect (travel, homing; which firmware) are
+    // answered at once, and left out of the lines the tests look at
     const connect = machine.connect.bind(machine);
     machine.connect = async () => {
         const ok = await connect();
         await tick();
+        feed("ok\r\n");
         feed("ok\r\n");
         return ok;
     };
@@ -39,7 +40,7 @@ function rig() {
             written
                 .filter((w) => w.endsWith("\n"))
                 .map((w) => w.trim())
-                .filter((l) => l !== "$$"),
+                .filter((l) => l !== "$$" && l !== "$I"),
         answer: (text: string) => feed(`${text}\r\n`),
         advance: (ms: number) => {
             clock += ms;

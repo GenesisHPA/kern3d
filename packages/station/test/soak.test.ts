@@ -83,7 +83,7 @@ function controller(r: () => number) {
                 busy = false;
                 if (held || pending.length === 0) return;
                 const line = pending.shift()!;
-                if (line !== "$$") received.push(line);
+                if (line !== "$$" && line !== "$I") received.push(line);
                 buffer -= line.length + 1;
                 state = pending.length > 0 ? "Run" : "Idle";
                 say("ok");

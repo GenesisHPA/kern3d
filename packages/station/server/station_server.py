@@ -34,6 +34,9 @@ user (a polkit rule lets that user change the network).
     GET  /api/files?path=…    a folder there: subfolders and G-code files (name, size, date)
     POST /api/files/delete    {"path"}: a G-code file there deleted → {"ok"}
     GET  /api/files/read?path=…  one G-code file's text
+    GET  /api/log             the station's journal: {"entries": [{"t", "level", "text"}]}, oldest first
+    POST /api/log             {"level": "error"|"warn"|"info", "text"} → the entry, stamped here
+    POST /api/log/clear       the journal emptied
     GET  /api/display         {"rotate": 0|90|180|270}
     POST /api/display         {"rotate": ...}: saved, the kiosk restarts turned
 """
@@ -50,6 +53,7 @@ from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler, Thread
 ROTATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rotate")
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "www")
 JOBS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jobs")
+LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "log.jsonl")
 PORT = int(os.environ.get("KERN3D_STATION_PORT", "8080"))
 BIND = os.environ.get("KERN3D_STATION_BIND", "127.0.0.1")
 
@@ -514,6 +518,50 @@ def file_read(path):
     return None
 
 
+# --- the journal: what the controller and the station said (alarms, errors, FluidNC messages,
+# jobs, tool changes), one JSON line each, the newest kept ---
+LOG_KEEP = 2000
+_log_lock = threading.Lock()
+
+
+def log_list(limit=LOG_KEEP):
+    try:
+        with open(LOG, encoding="utf-8") as f:
+            lines = f.readlines()[-limit:]
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            pass
+    return out
+
+
+def log_add(req):
+    import time
+
+    level = req.get("level") if req.get("level") in ("error", "warn", "info") else "info"
+    text = str(req.get("text", "")).strip()[:500]
+    entry = {"t": time.strftime("%Y-%m-%d %H:%M:%S"), "level": level, "text": text}
+    with _log_lock:
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        # trimmed now and then, not on every line
+        if os.path.getsize(LOG) > 400_000:
+            kept = log_list(LOG_KEEP)
+            with open(LOG + ".tmp", "w", encoding="utf-8") as f:
+                f.writelines(json.dumps(e, ensure_ascii=False) + "\n" for e in kept)
+            os.replace(LOG + ".tmp", LOG)
+    return entry
+
+
+def log_clear():
+    with _log_lock:
+        open(LOG, "w").close()
+
+
 def _job_id_ok(job_id):
     return job_id.isdigit() and len(job_id) < 24
 
@@ -711,6 +759,8 @@ class Handler(SimpleHTTPRequestHandler):
             if listing is None:
                 return self.reply(404, {"error": "no such folder"})
             return self.reply(200, listing)
+        if self.path == "/api/log":
+            return self.reply(200, {"entries": log_list()})
         if self.path == "/api/jobs":
             return self.reply(200, jobs_list())
         if self.path.startswith("/api/jobs/"):
@@ -739,6 +789,11 @@ class Handler(SimpleHTTPRequestHandler):
             req = self.body()
         except ValueError:
             return self.reply(400, {"error": "bad json"})
+        if self.path == "/api/log":
+            return self.reply(200, log_add(req))
+        if self.path == "/api/log/clear":
+            log_clear()
+            return self.reply(200, {"ok": True})
         if self.path == "/api/jobs":
             return self.reply(200, {"id": job_add(req)})
         if self.path == "/api/files/delete":

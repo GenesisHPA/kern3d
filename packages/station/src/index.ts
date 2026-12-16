@@ -9,6 +9,7 @@ import { DemoGrbl, demoProgram } from "./demoGrbl";
 import { dragScroll } from "./dragScroll";
 import { demoFiles, FilePicker, serverFiles } from "./filePicker";
 import { JobStore } from "./jobStore";
+import { demoJournal, Journal, serverJournal } from "./journal";
 import { padCapture, padEnabled, padMap } from "./padMap";
 import { rotary } from "./rotary";
 import { useServerPads } from "./serverPads";
@@ -42,6 +43,10 @@ const connect: Connect = async (onData, onClose) => {
 if (!demo) useServerPads();
 
 const machine = new StationMachine(connect);
+// the journal (⚙ → Журнал): the controller's alarms, errors and messages, link, jobs
+const journal = new Journal(demo ? demoJournal() : serverJournal());
+void journal.load();
+machine.onLog((level, text) => journal.add(level, text));
 const jobs = new JobStore(machine);
 
 // the length sensor settings, and the reference tool and offset, kept in this browser
@@ -95,6 +100,7 @@ const ui = new StationUi(
     demo ? demoWifi() : serverWifi(),
     demo ? demoDisplay() : serverDisplay(),
     demo ? demoBt() : serverBt(),
+    journal,
 );
 
 dragScroll();

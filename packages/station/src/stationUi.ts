@@ -4,6 +4,7 @@
 import type { Axis } from "@chili3d/app/src/cam/machineControl";
 import type { BtApi } from "./btPanel";
 import { grblAlarmText, grblErrorText } from "./grblText";
+import type { Journal } from "./journal";
 import { MapView, type Stock, savedStock, saveStock, stockBox } from "./machineMap";
 import { ProbePanel } from "./probePanel";
 import { rotary } from "./rotary";
@@ -97,6 +98,7 @@ export class StationUi {
         wifi: WifiApi,
         private readonly display: DisplayApi,
         private readonly bt: BtApi,
+        private readonly journal: Journal,
     ) {
         const canvas = h("canvas", { class: "pathCanvas" });
         this.view = new PathView(canvas);
@@ -145,6 +147,7 @@ export class StationUi {
             },
             (text) => this.toast(text),
             machine,
+            journal,
         );
         this.applyLayout();
         addEventListener("resize", () => this.applyLayout());
@@ -579,7 +582,12 @@ export class StationUi {
 
     private gearButton() {
         const gear = h("button", { class: "gear", title: "Настройки: Wi-Fi" }, "⚙");
-        gear.onclick = () => this.settings.show();
+        // a new error in the journal: a red mark on ⚙ and the sheet opens on the journal
+        const mark = () => gear.classList.toggle("alert", this.journal.unseenErrors() > 0);
+        this.journal.onChange(mark);
+        mark();
+        gear.onclick = () =>
+            this.journal.unseenErrors() > 0 ? this.settings.showSection("log") : this.settings.show();
         return gear;
     }
 

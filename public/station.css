@@ -2247,3 +2247,64 @@ body,
 body * {
     cursor: none !important;
 }
+
+/* ⚙ → Журнал */
+.logList {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--u) * 0.5);
+    margin-top: var(--u);
+}
+.logRow {
+    display: grid;
+    grid-template-columns: calc(var(--u) * 3) max-content 1fr;
+    gap: calc(var(--u) * 1.2);
+    align-items: baseline;
+    padding: calc(var(--u) * 0.9) calc(var(--u) * 1.4);
+    border-radius: calc(var(--u) * 1.2);
+    background: var(--panel2);
+    border: 1px solid var(--line);
+    font-size: calc(var(--u) * 1.9);
+    line-height: 1.35;
+}
+.logRow.error {
+    border-color: #d92d20;
+    background: rgba(217, 45, 32, 0.12);
+}
+.logRow.warn {
+    border-color: rgba(255, 170, 40, 0.6);
+}
+.logRow.info {
+    color: var(--dim);
+}
+.logIcon {
+    text-align: center;
+}
+.logTime {
+    font-variant-numeric: tabular-nums;
+    color: var(--dim);
+    font-size: 88%;
+}
+.logText {
+    overflow-wrap: anywhere;
+}
+.logEmpty {
+    color: var(--dim);
+    padding: calc(var(--u) * 2);
+    text-align: center;
+}
+/* a new error in the journal: a red dot on ⚙ */
+.gear {
+    position: relative;
+}
+.gear.alert::after {
+    content: "";
+    position: absolute;
+    top: 18%;
+    right: 18%;
+    width: calc(var(--u) * 1.3);
+    height: calc(var(--u) * 1.3);
+    border-radius: 50%;
+    background: #ff3b30;
+    box-shadow: 0 0 calc(var(--u) * 1.2) #ff3b30;
+}
