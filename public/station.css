@@ -2208,3 +2208,21 @@ body {
     color: var(--dim);
     margin-top: calc(var(--u) * 0.3);
 }
+
+/* portrait: the tool chip has room again (no gamepad chip): its name shows, cut with «…» only if long */
+.screen:not([data-layout="landscape"]) .top .toolChip {
+    flex-shrink: 1;
+    min-width: calc(var(--u) * 9);
+    overflow: hidden;
+}
+.screen:not([data-layout="landscape"]) .top .toolChip > span {
+    flex-shrink: 0;
+}
+.screen:not([data-layout="landscape"]) .top .toolChip .more {
+    display: inline;
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
