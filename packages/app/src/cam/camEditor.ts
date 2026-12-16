@@ -84,6 +84,8 @@ const KIND_ICON: Record<OperationKind, string> = {
     vcarve: "V",
     rough3d: "⛰",
     finish3d: "≋",
+    wrap4: "↻",
+    helix4: "⟳",
 };
 
 /** A bar button with a glyph before its label. */

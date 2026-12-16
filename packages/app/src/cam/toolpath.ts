@@ -43,7 +43,12 @@ export const OPERATION_KINDS = [
     "rough3d",
     "finish3d",
 ] as const;
-export type OperationKind = (typeof OPERATION_KINDS)[number];
+/**
+ * Continuous 4th-axis operations (`rotary.ts`): an outline wrapped round the stock, a helical
+ * groove / thread on a shaft. Offered apart from the 3-axis kinds, in a job with the A axis on.
+ */
+export const ROTARY_OPERATION_KINDS = ["wrap4", "helix4"] as const;
+export type OperationKind = (typeof OPERATION_KINDS)[number] | (typeof ROTARY_OPERATION_KINDS)[number];
 export const PROFILE_SIDES = ["outside", "inside", "on"] as const;
 export type ProfileSide = (typeof PROFILE_SIDES)[number];
 
@@ -141,6 +146,22 @@ export interface CamOperation {
     roughBefore?: { diameter: number; allowance: number; stepDown: number };
     /** 3D finishing: the rows run along Y (else along X). */
     alongY?: boolean;
+    /**
+     * Indexed 4th axis (3+1): the A angles, degrees, this operation is cut at — once per side,
+     * the part turned there; undefined / empty — A 0 alone (in a job with the A axis on).
+     */
+    indexAngles?: number[];
+    /** Wrapping / helical groove: the diameter of the surface cut into, mm (undefined — the stock's). */
+    wrapDiameter?: number;
+    /** Helical groove: where it starts and ends along the rotary axis, mm (X or Y). */
+    rotaryStart?: number;
+    rotaryEnd?: number;
+    /** Helical groove: how many starts (helices evenly round); undefined — 1. */
+    starts?: number;
+    /** Helical groove: a left-hand helix (else right hand). */
+    leftHand?: boolean;
+    /** Helical groove: the passes to the full depth (equal chip area); undefined — by the step down. */
+    passes?: number;
 }
 
 export interface MillMove {
@@ -150,6 +171,11 @@ export interface MillMove {
     z: number;
     /** A cut at this share of the operation's feed (a full-width slot in a fast roughing). */
     feedScale?: number;
+    /**
+     * The rotary axis A, degrees (4th-axis jobs only): continuous within an operation — the
+     * program turns it the short way only where a rapid sets it (`camGcode.ts`).
+     */
+    a?: number;
 }
 
 export interface Heights {
@@ -450,6 +476,8 @@ export function operationMoves(
     stock?: StockMap,
 ): MillMove[] {
     if (isKnife(tool)) return knifeMoves(op, tool, h);
+    // the 4th axis' continuous operations are made in `rotary.ts`
+    if ((ROTARY_OPERATION_KINDS as readonly string[]).includes(op.kind)) return [];
     const c = cutData(op, tool);
     // the highest stock under the cutter anywhere over an area of its centres / along a ring (a
     // hair inside its edge: a wall's allowance beside it is no stock in the way)
