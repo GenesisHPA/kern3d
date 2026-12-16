@@ -1,4 +1,5 @@
 import { describe, expect, test } from "@rstest/core";
+import { defaultMillJob, parseMillJob } from "../../src/cam/camData";
 import { defaultMillMachine, millProgram } from "../../src/cam/camGcode";
 import { type CamTool, defaultTools } from "../../src/cam/camTools";
 import {
@@ -285,5 +286,55 @@ describe("4th axis: the program", () => {
         expect(p.shift).toEqual([-8, -30, -3]);
         expect(p.length).toBe(20);
         expect(p.radius).toBeCloseTo(Math.hypot(10, 3), 9);
+    });
+});
+
+describe("4th axis: the job and the preview", () => {
+    test("the axis settings and the operations' fields survive a save", () => {
+        const job = defaultMillJob();
+        job.machine.rotary = { enabled: true, axis: "y", diameter: 32, reverse: true, feedMode: "g94" };
+        job.operations.push(
+            op({
+                rotaryStart: 1,
+                rotaryEnd: 9,
+                pitch: 1.5,
+                starts: 2,
+                leftHand: true,
+                passes: 5,
+                wrapDiameter: 30,
+            }),
+            op({ id: "p", kind: "pocket", indexAngles: [0, 120, 240] }),
+        );
+        const back = parseMillJob(JSON.stringify(job));
+        expect(back.machine.rotary).toEqual(job.machine.rotary);
+        expect(back.operations[0]).toMatchObject({
+            kind: "helix4",
+            rotaryStart: 1,
+            rotaryEnd: 9,
+            pitch: 1.5,
+            starts: 2,
+            leftHand: true,
+            passes: 5,
+            wrapDiameter: 30,
+        });
+        expect(back.operations[1].indexAngles).toEqual([0, 120, 240]);
+        // an old job has no axis
+        expect(parseMillJob(JSON.stringify(defaultMillJob())).machine.rotary).toBeUndefined();
+    });
+
+    test("a helix shown on the part lies on its radius and goes round", () => {
+        const m = helixMoves4(
+            op({ rotaryStart: 0, rotaryEnd: 4, pitch: 2, depth: 1, passes: 1 }),
+            tool,
+            h,
+            rotX,
+        );
+        const cut = m.findIndex((x) => x.type === "feed");
+        const shown = toPartFrame(m.slice(0, cut + 1), "x", 5);
+        const on = shown.slice(-144);
+        expect(on).toHaveLength(144); // 720° in 5° steps
+        for (const p of on) expect(Math.hypot(p.y, p.z)).toBeCloseTo(9, 6);
+        expect(Math.min(...on.map((p) => p.y))).toBeCloseTo(-9, 3);
+        expect(Math.max(...on.map((p) => p.y))).toBeCloseTo(9, 3);
     });
 });
