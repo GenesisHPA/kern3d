@@ -1644,7 +1644,7 @@ body {
 
 /* portrait (1200×1920): a tighter DRO, the view takes the space (rows below) */
 .screen:not([data-layout="landscape"]) .mid {
-    grid-template-columns: 1fr calc(var(--u) * 37);
+    grid-template-columns: 1fr calc(var(--u) * 33);
 }
 .screen:not([data-layout="landscape"]) .dro {
     padding: calc(var(--u) * 1.4) calc(var(--u) * 2.4);
@@ -1666,10 +1666,10 @@ body {
 }
 /* a lower DRO: the machine position sits on the value's line, to its left */
 .screen:not([data-layout="landscape"]) {
-    grid-template-rows: calc(var(--u) * 5.5) calc(var(--u) * 19) 1fr calc(var(--u) * 21) calc(var(--u) * 40) calc(var(--u) * 11);
+    grid-template-rows: calc(var(--u) * 5.5) calc(var(--u) * 19) 1fr calc(var(--u) * 21) calc(var(--u) * 32) calc(var(--u) * 9);
 }
 .screen.rotary:not([data-layout="landscape"]) {
-    grid-template-rows: calc(var(--u) * 5.5) calc(var(--u) * 24) 1fr calc(var(--u) * 21) calc(var(--u) * 40) calc(var(--u) * 11);
+    grid-template-rows: calc(var(--u) * 5.5) calc(var(--u) * 24) 1fr calc(var(--u) * 21) calc(var(--u) * 32) calc(var(--u) * 9);
 }
 .screen:not([data-layout="landscape"]) .dro {
     padding: calc(var(--u) * 1.1) calc(var(--u) * 2.4);
@@ -2059,4 +2059,59 @@ body {
     font-size: calc(var(--u) * 1.8);
     color: var(--muted);
     font-variant-numeric: tabular-nums;
+}
+
+/* portrait: a lower jog pad, queue and action row; a top bar that fits 1200 px without crushing chips */
+.screen:not([data-layout="landscape"]) .jog {
+    padding: calc(var(--u) * 1.4) calc(var(--u) * 2);
+    gap: var(--u);
+}
+.screen:not([data-layout="landscape"]) .pad {
+    gap: calc(var(--u) * 0.9);
+}
+.screen:not([data-layout="landscape"]) .k {
+    font-size: calc(var(--u) * 2.8);
+    border-radius: calc(var(--u) * 1.4);
+}
+.screen:not([data-layout="landscape"]) .steps button {
+    height: calc(var(--u) * 4.2);
+    font-size: calc(var(--u) * 1.9);
+}
+.screen:not([data-layout="landscape"]) .ovr {
+    font-size: calc(var(--u) * 1.7);
+}
+.screen:not([data-layout="landscape"]) .ovr i {
+    margin-top: calc(var(--u) * 0.5);
+}
+.screen:not([data-layout="landscape"]) .queue {
+    padding: calc(var(--u) * 1.4) calc(var(--u) * 1.6);
+}
+.screen:not([data-layout="landscape"]) .btn {
+    font-size: calc(var(--u) * 2.6);
+    gap: calc(var(--u) * 0.3);
+    border-radius: calc(var(--u) * 1.8);
+}
+.screen:not([data-layout="landscape"]) .btn small {
+    font-size: calc(var(--u) * 1.4);
+}
+.screen:not([data-layout="landscape"]) .top {
+    gap: calc(var(--u) * 1.2);
+}
+.screen:not([data-layout="landscape"]) .logo {
+    font-size: calc(var(--u) * 2.4);
+    letter-spacing: 0.03em;
+}
+.screen:not([data-layout="landscape"]) .top .chip {
+    font-size: calc(var(--u) * 1.6);
+    padding: calc(var(--u) * 0.6) calc(var(--u) * 1.2);
+    gap: calc(var(--u) * 0.7);
+}
+.screen:not([data-layout="landscape"]) .top .toolChip {
+    min-width: calc(var(--u) * 15);
+}
+.screen:not([data-layout="landscape"]) .top .netChip {
+    min-width: calc(var(--u) * 12);
+}
+.screen:not([data-layout="landscape"]) .clock {
+    font-size: calc(var(--u) * 1.9);
 }
