@@ -6,6 +6,7 @@ exec 2>>/tmp/kiosk.log
 TURN=$(cat /opt/kern3d-station/rotate 2>/dev/null || echo 0)
 case "$TURN" in 90 | 180 | 270) TRANSFORM=$TURN ;; *) TRANSFORM=normal ;; esac
 export KERN3D_TRANSFORM=$TRANSFORM
+sudo /opt/kern3d-station/touch-rotate.sh "$TURN"
 exec cage -- /bin/sh -c '
     OUT=$(wlr-randr 2>/dev/null | awk "/^[^ ]/ {print \$1; exit}")
     [ -n "$OUT" ] && wlr-randr --output "$OUT" --transform "$KERN3D_TRANSFORM"
