@@ -237,3 +237,44 @@ export function surfaceFit(
     }
     return { off: sampled > 0 ? off / sampled : 1, sampled, misses };
 }
+
+/**
+ * The holes whose wall the rebuilt surface misses: each wall's triangles probed as `surfaceFit`
+ * probes them (a hole the slabs only stepped round reads missed — a «circle of steps» is no
+ * hole anyone can edit). A hole counts as missed past half its probes off.
+ */
+export function holeWallsMissed(
+    mesh: TriMesh,
+    holeWalls: readonly (readonly number[])[],
+    shape: IShape,
+    eps: number,
+    bodyTriangles?: ArrayLike<number>,
+): number {
+    let inside: MeshInside | undefined;
+    if (bodyTriangles !== undefined && bodyTriangles.length >= 36) inside = new MeshInside(bodyTriangles);
+    const contains = (x: number, y: number, z: number) =>
+        inside?.contains(x, y, z) ?? shape.containsPoint({ x, y, z }, false);
+    const t = mesh.triangles;
+    let missed = 0;
+    for (const wall of holeWalls) {
+        const every = Math.max(1, Math.floor(wall.length / 64));
+        let off = 0;
+        let probed = 0;
+        for (let i = 0; i < wall.length; i += every) {
+            const k = wall[i];
+            const a = vertex(mesh, t[3 * k]);
+            const b = vertex(mesh, t[3 * k + 1]);
+            const c = vertex(mesh, t[3 * k + 2]);
+            const p: Vec3 = [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3, (a[2] + b[2] + c[2]) / 3];
+            const n: Vec3 = [mesh.normals[3 * k], mesh.normals[3 * k + 1], mesh.normals[3 * k + 2]];
+            probed++;
+            if (
+                contains(p[0] + n[0] * eps, p[1] + n[1] * eps, p[2] + n[2] * eps) ||
+                !contains(p[0] - n[0] * eps, p[1] - n[1] * eps, p[2] - n[2] * eps)
+            )
+                off++;
+        }
+        if (probed > 0 && off * 2 > probed) missed++;
+    }
+    return missed;
+}

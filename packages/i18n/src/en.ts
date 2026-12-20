@@ -341,6 +341,8 @@ export default {
         "stl.stage.holes{0}{1}": "Holes: {0} of {1}",
         "toast.rebuildFromMesh.failed{0}":
             "Could not rebuild closely enough ({0} % off); the body is left as it was",
+        "toast.rebuildFromMesh.holesMissed{0}{1}":
+            "Could not rebuild: {0} of {1} round holes came out as steps, not circles — the result does not match the mesh. The body is left as it was",
         "toast.recoverCylinders{0}": "Bodies with recovered cylinders: {0}",
         "toast.recoverCylinders.none": "Pick an imported body with no features after the import",
         "toast.import.facetedLarge":

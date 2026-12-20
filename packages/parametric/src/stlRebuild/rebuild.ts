@@ -18,16 +18,18 @@ import {
     edgeSamples,
 } from "./build";
 import { profileArea } from "./fit2d";
-import { primitiveHoles } from "./holes";
+import { type HoleCut, primitiveHoles } from "./holes";
 import { dot, meshVolume, soupMesh, type TriMesh, type Vec3, weldTriangles } from "./mesh";
+import { MeshInside } from "./meshInside";
 import { type EdgeTreatment, type PlannedExtrude, planExtrusions } from "./plan";
+import { plugSideHoles } from "./plug";
 import { meshDifference } from "./raycast";
 import { safeMeshReady, safeTriangles } from "./safeMesh";
 import { type Segment, segmentMeshAsync } from "./segment";
 import { bandOfEdge, type Sharpened, sharpenMesh } from "./sharpen";
 import { silhouetteHull, silhouetteTrim } from "./silhouette";
 import { frameFor, type SliceFrame, sliceFrames } from "./slices";
-import { deviation, setVerifyDebug, solidVolume, surfaceFit, trianglesOf } from "./verify";
+import { deviation, holeWallsMissed, setVerifyDebug, solidVolume, surfaceFit, trianglesOf } from "./verify";
 
 export interface RebuildReport {
     readonly model?: BuiltModel;
@@ -44,6 +46,11 @@ export interface RebuildReport {
     readonly timings?: { plan: number; build: number; compare: number; correct: number };
     /** Share of the STL surface (sampled by area) the rebuilt surface misses by more than 0.05 mm. */
     readonly surfaceOff?: number;
+    /**
+     * The round holes read off the mesh's faces, and how many of them the rebuilt surface misses
+     * (stepped round by slabs, or not there at all).
+     */
+    readonly holes?: { readonly found: number; readonly missed: number };
 }
 
 export interface RebuildOptions {
@@ -273,6 +280,23 @@ export async function rebuildPart(
               );
     await progress.report(0.03);
     progress.throwIfCancelled();
+    // the holes read off the faces: those across an axis are plugged before it is sliced (and cut
+    // back after its slabs), the rest tried on the body once it is built
+    const holesOffFaces: HoleCut[] =
+        segments === undefined || options.off?.includes("holes")
+            ? []
+            : primitiveHoles(mesh, soup, segments, tol, (axis) => frameFor(mesh, axis));
+    let meshInside: MeshInside | undefined;
+    /** The mesh with the holes across an axis plugged, by axis (undefined: none could be). */
+    const pluggedFor = new Map<string, ReturnType<typeof plugSideHoles>>();
+    const plugged = (frame: SliceFrame) => {
+        const key = frame.axis.map((x) => x.toFixed(6)).join(",");
+        if (!pluggedFor.has(key)) {
+            meshInside ??= new MeshInside(soup);
+            pluggedFor.set(key, plugSideHoles(mesh, holesOffFaces, frame.axis, tol, meshInside));
+        }
+        return pluggedFor.get(key);
+    };
     /** The frames already built without pieces. */
     const tried = new Set<(typeof frames)[number]>();
     /** How long each frame's plain build took, ms: what its pieces build is judged against. */
@@ -292,12 +316,15 @@ export async function rebuildPart(
         await step.report(0);
         const axisName = frame.axis.map((x) => x.toFixed(2)).join(",");
         const treatments: EdgeTreatment[] = [];
-        const plans = planExtrusions(sharp?.mesh ?? mesh, frame, tol, {
+        // the side holes plugged: the slabs see a plain wall, the holes are cut after them
+        const plug = sharp === undefined ? plugged(frame) : undefined;
+        const plans = planExtrusions(sharp?.mesh ?? plug?.mesh ?? mesh, frame, tol, {
             treatments,
             meshPieces,
         });
+        if (plug !== undefined && plans.length > 0) for (const hole of plug.holes) plans.push(...hole.plans);
         REBUILD_DEBUG?.(
-            `axis ${axisName}${meshPieces ? " +pieces" : ""}${sharp ? " sharp" : ""}: ${plans.length} plans (${plans.filter((p) => p.fromMesh).length} pieces), ${treatments.length} treatments, plan ${Date.now() - ta} ms`,
+            `axis ${axisName}${meshPieces ? " +pieces" : ""}${sharp ? " sharp" : ""}: ${plans.length} plans (${plans.filter((p) => p.fromMesh).length} pieces, ${plug?.holes.length ?? 0} side holes plugged), ${treatments.length} treatments, plan ${Date.now() - ta} ms`,
         );
         if (plans.length === 0) return undefined;
         // with no mesh piece in it the plan is the one this axis already built: nothing new to try
@@ -661,10 +688,9 @@ export async function rebuildPart(
             const th = Date.now();
             progress.throwIfCancelled();
             await progress.report(0.55, "stl.stage.findHoles");
-            const holes =
-                segments === undefined
-                    ? []
-                    : primitiveHoles(mesh, soup, segments, tol, (axis) => frameFor(mesh, axis));
+            // the ones its slabs were planned without are cut already
+            const cutAlready = plugged(best.frame)?.holes ?? [];
+            const holes = holesOffFaces.filter((h) => !cutAlready.includes(h));
             REBUILD_DEBUG?.(`segments ${segments?.length}, ${holes.length} holes, ${Date.now() - th} ms`);
             const eps = Math.max(tol * 4, 0.05);
             const surfaceNowOf = (shape: IShape) =>
@@ -872,6 +898,17 @@ export async function rebuildPart(
         }
         const timings = { plan: t1 - t0, build: t2 - t1, compare: t3 - t2, correct: Date.now() - t3 };
         const surfaceOff = surface;
+        let holes: RebuildReport["holes"];
+        const finalShape = bodyShape(model);
+        if (holesOffFaces.length > 0 && finalShape !== undefined) {
+            const walls = holesOffFaces.map((h) => h.walls.flatMap((w) => w.triangles));
+            const tri = soundBody(finalShape, partSolids)
+                ? inPlaceTriangles(finalShape)
+                : safeTriangles(finalShape);
+            const missed = holeWallsMissed(mesh, walls, finalShape, fitEps, tri);
+            holes = { found: walls.length, missed };
+            REBUILD_DEBUG?.(`holes off the faces: ${missed} of ${walls.length} missed by the rebuild`);
+        }
         await progress.report(1);
         live.clear();
         return {
@@ -883,6 +920,7 @@ export async function rebuildPart(
             rounded,
             timings,
             surfaceOff,
+            holes,
         };
     }
 }

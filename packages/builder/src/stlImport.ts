@@ -14,7 +14,7 @@ import {
     Result,
     ShapeTypes,
 } from "@chili3d/core";
-import { meshToSolid, RECOVER_ON_IMPORT_FACES } from "@chili3d/parametric";
+import { meshToSolid, RECOVER_ON_IMPORT_FACES, rememberSourceTriangles } from "@chili3d/parametric";
 import { stlToMesh } from "./stlMesh";
 
 /** What the sandbox hands back: the converted part as BREP text, and how many faces it has. */
@@ -61,7 +61,14 @@ export async function importStlNode(
     const converted = await convertInSandbox(data);
     if (converted.ok) {
         const bodies = solidBodies(document, name, converted.value, materialId);
-        if (bodies !== undefined) return Result.ok(group(document, fileName, bodies));
+        if (bodies !== undefined) {
+            // the file's own triangles, for «Перестроить операциями»: the display mesh of the
+            // solid (its cylinders recovered, meshed again by the kernel) slices far worse
+            const position = mesh?.position;
+            if (bodies.length === 1 && position !== undefined)
+                rememberSourceTriangles(bodies[0].id, Float64Array.from(position));
+            return Result.ok(group(document, fileName, bodies));
+        }
     }
     if (mesh === undefined) return Result.err(I18n.translate("error.kernel.canNotConvert"));
     PubSub.default.pub(

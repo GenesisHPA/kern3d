@@ -11,5 +11,6 @@ export * from "./plane";
 export * from "./program";
 export * from "./sketch";
 export { type SafeTriangulator, setSafeTriangulator } from "./stlRebuild/safeMesh";
+export { rememberSourceTriangles } from "./stlRebuild/sourceMesh";
 export { trianglesOf } from "./stlRebuild/verify";
 import "./commands";

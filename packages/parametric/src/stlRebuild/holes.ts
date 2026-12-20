@@ -21,6 +21,8 @@ export interface HoleCut {
     readonly plans: PlannedExtrude[];
     readonly volume: number;
     readonly label: string;
+    /** The mesh's faces that are its walls. */
+    readonly walls: readonly Segment[];
 }
 
 /** Share of the turn round its axis a wall must cover to be a hole's (not a concave round's). */
@@ -34,6 +36,8 @@ interface Wall {
     /** Radius at `lo` and at `hi`. */
     rLo: number;
     rHi: number;
+    /** The face it was read off. */
+    segment: Segment;
 }
 
 function basis(a: Vec3): [Vec3, Vec3] {
@@ -147,6 +151,7 @@ export function primitiveHoles(
                 hi,
                 rLo: radiusAt(w.primitive, o, a, lo),
                 rHi: radiusAt(w.primitive, o, a, hi),
+                segment: w,
             });
         }
         if (pieces.length === 0) continue;
@@ -224,6 +229,7 @@ export function primitiveHoles(
                 plans,
                 volume,
                 label: `${a.map((x) => x.toFixed(2)).join(",")} ${radii.join(" + ")}`,
+                walls: pieces.map((p) => p.segment),
             };
         };
         for (const stack of stacks) {

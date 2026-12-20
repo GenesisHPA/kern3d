@@ -283,6 +283,7 @@ export const I18N_KEYS = [
     "command.modify.rebuildFromMesh",
     "toast.rebuildFromMesh{0}{1}",
     "toast.rebuildFromMesh.failed{0}",
+    "toast.rebuildFromMesh.holesMissed{0}{1}",
     "toast.rebuildFromMesh.offerExact{0}",
     "command.modify.exactSurfaces",
     "exact.stage.regions",

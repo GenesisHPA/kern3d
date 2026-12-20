@@ -27,6 +27,15 @@ import { buildExactBodies } from "./exactSurfacesCommand";
 export const KEEP_BELOW = 0.05;
 
 /**
+ * Whether the rebuild missed too many of the part's round holes (more than half of them): their
+ * walls stepped round by slabs or not there at all — a body that looks like the part in volume
+ * but whose holes no one can edit, so it is not kept.
+ */
+export function holesLost(holes: { readonly found: number; readonly missed: number } | undefined): boolean {
+    return holes !== undefined && holes.found > 0 && holes.missed * 2 > holes.found;
+}
+
+/**
  * Past this share of the surface missed, the features describe the part poorly — a styled or
  * organic part, a scan — and a body of exact faces (`ExactSurfacesCommand`) is offered instead.
  */
@@ -75,6 +84,8 @@ export class RebuildFromMeshCommand implements ICommand {
         void runWithProgress(async (progress) => {
             const kept: number[] = [];
             const dropped: number[] = [];
+            /** The parts refused for their holes: how many were missed, of how many. */
+            const holesMissed: { missed: number; found: number }[] = [];
             /** The parts whose rebuilt surface misses the mesh badly, with the share it misses. */
             const poor: { node: ParametricBodyNode | EditableShapeNode; off: number }[] = [];
             await Transaction.executeAsync(document, "modify.rebuildFromMesh", async () => {
@@ -116,6 +127,12 @@ export class RebuildFromMeshCommand implements ICommand {
                         dropped.push(report.ratio);
                         continue;
                     }
+                    // close in volume, but the holes stepped round: not what the user asked for
+                    if (holesLost(report.holes)) {
+                        for (const n of [model.body, ...model.sketches]) n.parent?.remove(n);
+                        holesMissed.push(report.holes!);
+                        continue;
+                    }
                     // the rebuild right after the original, which is hidden
                     const parent = node.parent;
                     if (parent !== undefined) {
@@ -137,6 +154,11 @@ export class RebuildFromMeshCommand implements ICommand {
             if (dropped.length > 0) {
                 const best = Math.min(...dropped) * 100;
                 PubSub.default.pub("showToast", "toast.rebuildFromMesh.failed{0}", best.toFixed(1));
+            }
+            if (holesMissed.length > 0) {
+                const missed = holesMissed.reduce((a, h) => a + h.missed, 0);
+                const found = holesMissed.reduce((a, h) => a + h.found, 0);
+                PubSub.default.pub("showToast", "toast.rebuildFromMesh.holesMissed{0}{1}", missed, found);
             }
             if (poor.length > 0) offerExact(document, poor);
         }, "command.modify.rebuildFromMesh");

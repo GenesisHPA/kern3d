@@ -11,16 +11,18 @@ import { initWasm, OccShapeConverter, ShapeFactory } from "@chili3d/wasm";
 import { SandboxTriangulator } from "../../builder/src/stlSafeMesh";
 import { OccShape } from "../../wasm/src/shape";
 import { meshToSolid } from "../src/commands/meshToSolid";
+import { holesLost } from "../src/commands/rebuildFromMeshCommand";
 import { appendTreatment, buildModel, treatmentEdges } from "../src/stlRebuild/build";
 import { fitProfile, profileArea } from "../src/stlRebuild/fit2d";
+import { primitiveHoles } from "../src/stlRebuild/holes";
 import { meshVolume, weldTriangles } from "../src/stlRebuild/mesh";
 import { type EdgeTreatment, planExtrusions, setPlanDebug } from "../src/stlRebuild/plan";
 import { meshDifference } from "../src/stlRebuild/raycast";
 import { rebuildPart, setRebuildDebug } from "../src/stlRebuild/rebuild";
 import { setSafeTriangulator } from "../src/stlRebuild/safeMesh";
 import { describeSegment, segmentMesh } from "../src/stlRebuild/segment";
-import { loopArea, slabsOf, sliceFrames } from "../src/stlRebuild/slices";
-import { deviation, solidVolume, surfaceFit, trianglesOf } from "../src/stlRebuild/verify";
+import { frameFor, loopArea, slabsOf, sliceFrames } from "../src/stlRebuild/slices";
+import { deviation, holeWallsMissed, solidVolume, surfaceFit, trianglesOf } from "../src/stlRebuild/verify";
 import "../src/features";
 import "./sketch/setup";
 
@@ -179,6 +181,53 @@ describe("STL rebuilt as features (real kernel)", () => {
         expect(report.error).toBeUndefined();
         expect(report.model!.sketches.some((x) => x.name.startsWith("Направление"))).toBe(true);
         expect(report.ratio).toBeLessThan(0.005);
+    });
+
+    test("an open box with holes through its walls: plain walls, the side holes cut as circles", async () => {
+        // BODY_M3_V2 (a user's housing): sliced along its height, every side hole stepped the
+        // slabs — the walls came back with a «circle of steps» in place of each hole
+        const shell = cut(box(0, 0, 0, 80, 50, 40), box(3, 3, 3, 74, 44, 40));
+        const part = cut(
+            shell,
+            cyl(XYZ.unitX, at(-1, 25, 20), 6, 5),
+            cyl(XYZ.unitX, at(76, 15, 25), 4, 5),
+            cyl(XYZ.unitY, at(30, -1, 18), 5, 5),
+            cyl(XYZ.unitZ, at(20, 25, -1), 2, 5),
+        );
+        const report = await rebuild(part);
+        expect(report.error).toBeUndefined();
+        expect(report.ratio).toBeLessThan(0.005);
+        const side = report.model!.sketches.filter(
+            (s) => s.name.startsWith("Отверстие") && Math.abs(s.plane.normal.z) < 0.5,
+        );
+        expect(side.length).toBeGreaterThanOrEqual(3);
+        for (const sketch of side) expect(sketch.data.entities.map((e) => e.type)).toEqual(["circle"]);
+        // the walls: no slab starts or ends inside a side hole's height
+        const bases = report
+            .model!.sketches.filter((s) => s.name.startsWith("Эскиз"))
+            .map((s) => s.plane.origin.z);
+        for (const z of bases) expect(z < 13 || z > 31).toBe(true);
+        expect(report.holes?.missed).toBe(0);
+        expect(holesLost(report.holes)).toBe(false);
+    });
+
+    test("a rebuild whose round holes came out stepped is refused", () => {
+        expect(holesLost({ found: 6, missed: 6 })).toBe(true);
+        expect(holesLost({ found: 6, missed: 1 })).toBe(false);
+        expect(holesLost({ found: 0, missed: 0 })).toBe(false);
+        expect(holesLost(undefined)).toBe(false);
+        // a plate with a side hole, against the same plate without it: the hole's wall is missed
+        const plate = box(0, 0, 0, 40, 30, 10);
+        const holed = cut(plate, cyl(XYZ.unitX, at(-1, 15, 5), 3, 42));
+        const mesh = weldTriangles(trianglesOf(fromStl(stlBytes(holed))));
+        const segments = segmentMesh(mesh, 0.005);
+        const holes = primitiveHoles(mesh, trianglesOf(fromStl(stlBytes(holed))), segments, 0.005, (a) =>
+            frameFor(mesh, a),
+        );
+        expect(holes).toHaveLength(1);
+        const walls = holes.map((h) => h.walls.flatMap((w) => w.triangles));
+        expect(holeWallsMissed(mesh, walls, holed, 0.05)).toBe(0);
+        expect(holeWallsMissed(mesh, walls, plate, 0.05)).toBe(1);
     });
 
     test("a hole square to the main axis is cut along its own axis", async () => {
