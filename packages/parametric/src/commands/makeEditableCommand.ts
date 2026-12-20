@@ -122,7 +122,12 @@ export class MakeEditableCommand implements ICommand {
 async function pickImported(document: IDocument): Promise<INode[]> {
     const picked = await pickEligibleNodes(document, {
         refusal: (node) =>
-            isImportedBody(node) ? undefined : I18n.translate("toast.makeEditable.notImported{0}", node.name),
+            isImportedBody(node)
+                ? undefined
+                : // an import is made editable on the way in: say so rather than "does not suit"
+                  node instanceof ParametricBodyNode
+                  ? I18n.translate("toast.makeEditable.already{0}", node.name)
+                  : I18n.translate("toast.makeEditable.notImported{0}", node.name),
         none: () => I18n.translate("toast.makeEditable.none"),
         prompt: "prompt.select.importedBodies",
         multi: true,

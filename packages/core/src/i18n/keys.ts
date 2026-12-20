@@ -1186,6 +1186,7 @@ export const I18N_KEYS = [
     "toast.importedOnly.builtOn{0}{1}{2}",
     "toast.importedOnly.none{0}",
     "toast.makeEditable.notImported{0}",
+    "toast.makeEditable.already{0}",
     "toast.makeEditable.none",
     "toast.scan.notMesh{0}",
     "toast.scan.noMesh",

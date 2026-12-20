@@ -1288,6 +1288,8 @@ export default {
             "Nothing in the document suits “{0}”: it needs a body freshly imported from STL or STEP with no later operations (moves, shells, holes…). Import the file again, or delete the later operations in the body's tree.",
         "toast.makeEditable.notImported{0}":
             "“{0}” does not suit: “Make Editable” works on an imported body (STEP, IGES, STL) not made editable yet.",
+        "toast.makeEditable.already{0}":
+            "“{0}” is editable already: imported bodies are made editable as they are imported — holes, cuts and fillets apply to it directly.",
         "toast.makeEditable.none":
             "No imported body in the document is left to make editable: every body already edits by operations.",
         "toast.scan.notMesh{0}": "“{0}” does not suit: it needs a mesh (a scan) or a built body.",
