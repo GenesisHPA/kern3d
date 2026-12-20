@@ -380,6 +380,8 @@ export default {
         "error.offsetFace.rounds":
             "Offset Face: the rounds beside the moved face can't be re-made at their radius. Turn Keep rounds off, or move a face without rounds beside it.",
         "error.offsetFace.failed": "Offset Face failed. Try a smaller distance, or other faces.",
+        "error.offsetFace.tinyEdges":
+            "Offset Face: this body has edges shorter than 0.0001 mm (common in bodies made from an STL), and OCCT can't offset a face of such a body. Flat faces whose neighbours are flat or stand square to them still move; for the rest, use Press Pull.",
         "toast.makeEditable{0}": "Bodies made editable: {0}",
         "command.modify.move": "Move",
         "command.modify.paintBucket": "Paint Bucket",

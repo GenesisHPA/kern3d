@@ -338,6 +338,7 @@ export const I18N_KEYS = [
     "error.offsetFace.sharpChain",
     "error.offsetFace.rounds",
     "error.offsetFace.failed",
+    "error.offsetFace.tinyEdges",
     "toast.makeEditable{0}",
     "command.modify.move",
     "command.modify.paintBucket",

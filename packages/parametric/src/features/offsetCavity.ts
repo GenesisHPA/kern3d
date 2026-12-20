@@ -2,6 +2,7 @@
 // See LICENSE file in the project root for full license information.
 
 import {
+    type IEdge,
     type IFace,
     type IShape,
     type IShell,
@@ -12,6 +13,45 @@ import {
     ShapeTypes,
     type TrackedShape,
 } from "@chili3d/core";
+import { offsetFacesByPrism } from "./offsetPrism";
+
+/**
+ * The kernel's offset, with the square-cornered flat faces taken by a prism first
+ * (`offsetPrism.ts`): the same solid, and the only way it comes out of a body OCCT's offset
+ * aborts on as a whole, an STL rebuild.
+ */
+function offsetFacesSquareFirst(
+    shape: IShape,
+    faces: IFace[],
+    distance: number,
+    rounds: IFace[],
+    requireRounds: boolean,
+): Result<TrackedShape, OffsetFaceProblem> {
+    const byPrism = offsetFacesByPrism(shape, faces, distance);
+    if (byPrism !== undefined) return byPrism;
+    if (hasTinyEdge(shape)) return Result.err({ status: TINY_EDGES_STATUS, maxDistance: 0 });
+    return shapeFactory.offsetFacesTracked!(shape, faces, distance, rounds, requireRounds);
+}
+
+/** The status a body with edges below the kernel offset's tolerance is refused with. */
+export const TINY_EDGES_STATUS = 10;
+/** The tolerance `BRepOffset_MakeOffset` is run with (`buildOffset` in factory.cpp). */
+const OFFSET_TOLERANCE = 1e-4;
+
+/**
+ * Whether `shape` has an edge shorter than the kernel offset's own tolerance. OCCT's offset works
+ * on the whole skin, and on such a body it throws — an abort under the wasm build's disabled
+ * exception catching (status 5), after up to half a minute: measured on two STL rebuilds (edges
+ * of 2e-5 mm; 30 s and 0.1 s to abort), whichever face was picked, while an STL rebuild without
+ * them is answered normally. Refused up front instead, with a message that says why.
+ */
+function hasTinyEdge(shape: IShape): boolean {
+    // a degenerated edge (a cone's apex, a sphere's pole) has no length at all and is no such edge
+    return (shape.findSubShapes(ShapeTypes.edge) as IEdge[]).some((edge) => {
+        const length = edge.length();
+        return length > 1e-12 && length < OFFSET_TOLERANCE;
+    });
+}
 
 /** The status a move of a cavity's OWN wall is refused with (the kernel's codes stop at 7). */
 export const CAVITY_WALL_STATUS = 8;
@@ -43,7 +83,7 @@ export function offsetFacesKeepingCavities(
     rounds: IFace[],
     requireRounds: boolean,
 ): Result<TrackedShape, OffsetFaceProblem> {
-    const offset = shapeFactory.offsetFacesTracked!;
+    const offset = offsetFacesSquareFirst;
     const solids = shape.findSubShapes(ShapeTypes.solid);
     const shells = shape.findSubShapes(ShapeTypes.shell) as IShell[];
     if (solids.length > 1) {

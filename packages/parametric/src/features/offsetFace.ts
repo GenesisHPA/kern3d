@@ -20,7 +20,12 @@ import {
     trackedFaceIds,
     trackedIds,
 } from "./feature";
-import { CAVITY_WALL_STATUS, offsetFacesKeepingCavities, SEVERAL_SOLIDS_STATUS } from "./offsetCavity";
+import {
+    CAVITY_WALL_STATUS,
+    offsetFacesKeepingCavities,
+    SEVERAL_SOLIDS_STATUS,
+    TINY_EDGES_STATUS,
+} from "./offsetCavity";
 import { captureProfileRef } from "./profileRef";
 import { matchSourceFaceIndexes } from "./sourceFaceMatcher";
 import { ID_COMPONENT_SEPARATOR } from "./trackedId";
@@ -238,6 +243,8 @@ export function problemMessage(problem: OffsetFaceProblem, distance: number): st
             return I18n.translate("error.offsetFace.cavityWall");
         case SEVERAL_SOLIDS_STATUS:
             return I18n.translate("error.offsetFace.severalSolids");
+        case TINY_EDGES_STATUS:
+            return I18n.translate("error.offsetFace.tinyEdges");
         default:
             return I18n.translate("error.offsetFace.failed");
     }
