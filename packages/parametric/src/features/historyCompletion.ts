@@ -210,9 +210,17 @@ export function verifiedFaceAncestors(
     return verifiedPairs(pairs, outputs, inputs, facesConsistent);
 }
 
-/** True when two boxes share a point — the two sub-shapes a real derivation takes never touch elsewhere. */
+/**
+ * True when two boxes share a point — the two sub-shapes a real derivation takes never touch elsewhere.
+ *
+ * A face the operation left as it was is the input face itself, and trivially consistent: asked
+ * first, so its box is never computed. That box is a mesh of the face, and the faces an operation
+ * leaves alone are nearly all of them — measured on a body imported from an STL (665 faces), boxing
+ * them all took ~2 s of every 3 s boolean on it.
+ */
 function facesConsistent(output: IFace, input: IFace): boolean {
     try {
+        if (output.isSame(input)) return true;
         return BoundingBox.isIntersect(output.boundingBox(), input.boundingBox(), MATCH_TOLERANCE);
     } catch {
         return true;
