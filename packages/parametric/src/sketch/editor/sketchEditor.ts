@@ -1533,8 +1533,19 @@ export class SketchEditor implements IDisposable {
      * The size panel for the selection: shown for one circle, arc or line, hidden otherwise
      * (the sketch handler calls this whenever its selection changes).
      */
+    /** The projected edge last explained (`showEntitySize`), so a re-selection does not repeat it. */
+    private hintedExternal: number | undefined;
+
     showEntitySize(entityIds: readonly number[]): void {
         if (this.disposed) return;
+        // a projected edge of the body (a hole's circle on the face the sketch stands on) looks
+        // like any circle, but nothing in the sketch moves it: say so, and what to do instead
+        const external =
+            entityIds.length === 1 && isExternalEntityId(entityIds[0]) ? entityIds[0] : undefined;
+        if (external !== undefined && external !== this.hintedExternal) {
+            PubSub.default.pub("showToast", "sketch.externalRefNotEditable");
+        }
+        this.hintedExternal = external;
         const size = entityIds.length === 1 ? entitySize(this.solver, entityIds[0]) : undefined;
         this.sizedEntity = size?.entityId;
         if (size === undefined) {

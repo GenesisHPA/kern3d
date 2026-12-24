@@ -87,6 +87,8 @@ export interface SketchNodeOptions {
     planeNodeId?: string;
     /** Signed distance from the base plane along its normal. See `planeOffset`. */
     planeOffset?: number;
+    /** See `SketchNode.timelineCreatedAt`. */
+    timelineCreatedAt?: number;
     data?: SketchData;
     /** Serialized form produced by the Serializer; takes precedence over `data`. */
     dataJson?: string;
@@ -102,6 +104,27 @@ export class SketchNode extends ParameterShapeNode {
     /** `INodeIcon`: a sketch reads as a sketch, not as the solid it feeds. */
     override get icon(): string {
         return "icon-sketchEdit";
+    }
+
+    /**
+     * `ITimelineNode`: when the user made the sketch («Новый эскиз»), so the design-history strip
+     * shows it among the operations. Unset on a sketch a tool made (an STL rebuild's, whose
+     * operations already link to them) and on one from a file saved before the strip knew of it.
+     */
+    @serialize()
+    get timelineCreatedAt(): number | undefined {
+        return this.getPrivateValue("timelineCreatedAt", undefined);
+    }
+    set timelineCreatedAt(value: number | undefined) {
+        this.setProperty("timelineCreatedAt", value);
+    }
+
+    get timelineDisplay(): I18nKeys {
+        return "body.sketch";
+    }
+
+    get timelineIcon(): string {
+        return this.icon;
     }
 
     /**
@@ -302,6 +325,7 @@ export class SketchNode extends ParameterShapeNode {
         this.setPrivateValue("datumPlane", options.datumPlane);
         this.setPrivateValue("planeNodeId", options.planeNodeId);
         this.setPrivateValue("planeOffset", options.planeOffset ?? 0);
+        this.setPrivateValue("timelineCreatedAt", options.timelineCreatedAt);
         this.setPrivateValue(
             "dataJson",
             options.dataJson ?? JSON.stringify(options.data ?? { entities: [], constraints: [] }),

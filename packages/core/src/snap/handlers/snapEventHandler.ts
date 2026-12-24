@@ -3,7 +3,7 @@
 
 import { Config, VisualConfig } from "../../config";
 import type { IDocument } from "../../document";
-import { type AsyncController, type MessageType, Precision, PubSub, Result } from "../../foundation";
+import { AsyncController, type MessageType, Precision, PubSub, Result } from "../../foundation";
 import { I18n, type I18nKeys } from "../../i18n";
 import type { XYZ } from "../../math";
 import { NOT_REFERENCE_GEOMETRY_FILTER } from "../../selectionFilter";
@@ -27,6 +27,10 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
     private readonly fields?: DimensionFieldModel;
     /** Where the pointer put the pick before the typed values moved it. */
     private rawPoint?: XYZ;
+    /** The last pick the pointer made in the view — what OK takes once the pointer left it. */
+    private lastValid?: SnapResult;
+    /** The command panel's OK while this step is up (`confirmable`). */
+    private confirmBar?: AsyncController;
     /** The view the fields are drawn over: the one the pointer or the keys were last in. */
     private fieldView?: IView;
     private fieldsShown = false;
@@ -97,6 +101,10 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
     }
 
     private cleanupResources() {
+        if (this.confirmBar !== undefined) {
+            this.confirmBar = undefined;
+            PubSub.default.pub("clearConfirmControl");
+        }
         this.clearSnapPrompt();
         this.clearInput();
         this.removeTempVisuals();
@@ -125,10 +133,47 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
             this.applyFields(view);
         }
         if (this._snaped) {
+            this.lastValid = this._snaped;
+            this.showConfirmBar();
             this.showSnapPrompt(this._snaped);
         } else {
             this.clearSnapPrompt();
         }
+    }
+
+    /**
+     * Whether the command panel shows OK while this step is up. A step that measures a size from
+     * a point already placed (a length, an angle) has a preview to accept: without OK the panel
+     * offered only «Отмена», and a size typed into the panel could be built only by a click in
+     * the view. Off for a free point pick — OK there would place a point the pointer only
+     * passed over.
+     */
+    protected get confirmable(): boolean {
+        return false;
+    }
+
+    /** OK on the panel, once the step has a pick to accept. */
+    private showConfirmBar(): void {
+        if (!this.confirmable || this.confirmBar !== undefined) return;
+        const bar = new AsyncController();
+        bar.onCompleted(() => this.confirmCurrent());
+        bar.onCancelled(() => this.handleCancel());
+        this.confirmBar = bar;
+        PubSub.default.pub("showConfirmControl", bar);
+    }
+
+    /**
+     * OK: what the view shows is built — the typed values if any were typed, else the last pick
+     * the pointer made (moving to the panel took the pointer out of the view).
+     */
+    confirmCurrent(): void {
+        if (this._state === "completed" || this._state === "cancelled") return;
+        if (this.fields?.values().some((value) => value !== undefined) && this.fieldView !== undefined) {
+            this.fields.commit();
+            return;
+        }
+        this._snaped ??= this.lastValid;
+        if (this._snaped) this.handleSuccess();
     }
 
     private updateVisualFeedback(view: IView) {

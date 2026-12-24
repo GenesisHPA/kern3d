@@ -4,6 +4,7 @@
 import {
     command,
     EditableShapeNode,
+    featureListEdits,
     I18n,
     type IFace,
     MultistepCommand,
@@ -32,6 +33,10 @@ export class RemoveFaceCommand extends MultistepCommand {
             );
             return;
         }
+
+        // a body with a feature list keeps its history: the removal is its next feature
+        const owner = this.stepDatas[0].shapes[0].owner.node;
+        if (featureListEdits()?.removeFaces(this.document, owner, this.stepDatas.at(-1)!.shapes)) return;
 
         Transaction.execute(this.document, `excute ${Object.getPrototypeOf(this).data.name}`, () => {
             const node = this.stepDatas[0].shapes[0].owner.node as ShapeNode;

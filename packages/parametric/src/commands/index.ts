@@ -10,6 +10,7 @@ import "./exactSurfacesCommand";
 import "./recoverCylindersCommand";
 import "./axisCommand";
 import "./booleanCommand";
+import "./featureListEdits";
 import "./detachCommand";
 import "./draftCommand";
 import "./edgeCornerCommand";

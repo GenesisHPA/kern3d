@@ -10,8 +10,10 @@ import {
     type IDocument,
     type IFeatureListNode,
     type INode,
+    type ITimelineNode,
     type IView,
     isFeatureListNode,
+    isTimelineNode,
     Localize,
     type NodeRecord,
     PubSub,
@@ -30,10 +32,25 @@ function isBody(node: INode | undefined): node is FeatureListBody {
 
 /** Every feature-list body of a document, in document order (folders opened up). */
 export function featureBodies(document: IDocument): FeatureListBody[] {
-    const result: FeatureListBody[] = [];
+    return documentNodes(document, isBody);
+}
+
+/** A node the strip shows as an operation of its own (a sketch the user made). */
+export type TimelineNode = INode & ITimelineNode;
+
+/** The document's timeline nodes that carry a creation time, in document order. */
+export function timelineNodes(document: IDocument): TimelineNode[] {
+    return documentNodes(
+        document,
+        (node): node is TimelineNode => isTimelineNode(node) && node.timelineCreatedAt !== undefined,
+    );
+}
+
+function documentNodes<T extends INode>(document: IDocument, accept: (node: INode) => node is T): T[] {
+    const result: T[] = [];
     const visit = (node: INode | null | undefined) => {
         for (let current = node; current; current = current.nextSibling) {
-            if (isBody(current)) result.push(current);
+            if (accept(current)) result.push(current);
             else if (current instanceof FolderNode) visit(current.firstChild);
         }
     };
@@ -49,12 +66,35 @@ export function stepBar(bar: number | undefined, count: number, step: -1 | 1): n
     return next >= count ? undefined : next;
 }
 
-/** One operation on the document-wide strip: the feature and the body it belongs to. */
-export interface TimelineEntry {
-    readonly body: FeatureListBody;
-    readonly item: FeatureItem;
-    /** The feature's index in its own body's list (what the body's rollback bar counts). */
-    readonly index: number;
+/**
+ * One operation on the document-wide strip: a feature and the body it belongs to, or a node of
+ * its own (a sketch) — which belongs to no body's list and is not rolled back by the marker.
+ */
+export type TimelineEntry =
+    | {
+          readonly body: FeatureListBody;
+          readonly node?: undefined;
+          readonly item: FeatureItem;
+          /** The feature's index in its own body's list (what the body's rollback bar counts). */
+          readonly index: number;
+      }
+    | {
+          readonly body?: undefined;
+          readonly node: TimelineNode;
+          readonly item: FeatureItem;
+          readonly index: -1;
+      };
+
+/** A timeline node as a strip item: its name, its icon, its creation time. */
+function nodeItem(node: TimelineNode): FeatureItem {
+    return {
+        id: node.id,
+        display: node.timelineDisplay,
+        name: node.name,
+        icon: node.timelineIcon,
+        createdAt: node.timelineCreatedAt,
+        parameters: [],
+    };
 }
 
 /**
@@ -62,8 +102,17 @@ export interface TimelineEntry {
  * kept (a k-way merge on the heads), and the creation time decides between bodies; features
  * from older files carry none and go first, in document order.
  */
-export function mergeTimeline(bodies: readonly FeatureListBody[]): TimelineEntry[] {
-    const lists = bodies.map((body) => ({ body, items: body.featureItems(), next: 0 }));
+export function mergeTimeline(
+    bodies: readonly FeatureListBody[],
+    nodes: readonly TimelineNode[] = [],
+): TimelineEntry[] {
+    const lists: {
+        body?: FeatureListBody;
+        node?: TimelineNode;
+        items: readonly FeatureItem[];
+        next: number;
+    }[] = bodies.map((body) => ({ body, items: body.featureItems(), next: 0 }));
+    for (const node of nodes) lists.push({ node, items: [nodeItem(node)], next: 0 });
     const merged: TimelineEntry[] = [];
     for (;;) {
         let pick: (typeof lists)[number] | undefined;
@@ -74,12 +123,15 @@ export function mergeTimeline(bodies: readonly FeatureListBody[]): TimelineEntry
             if (key < best) pick = list;
         }
         if (pick === undefined) return merged;
-        merged.push({ body: pick.body, item: pick.items[pick.next], index: pick.next });
+        const item = pick.items[pick.next];
+        if (pick.body !== undefined) merged.push({ body: pick.body, item, index: pick.next });
+        else if (pick.node !== undefined) merged.push({ node: pick.node, item, index: -1 });
         pick.next++;
     }
 }
 
 function isRolledBack(entry: TimelineEntry): boolean {
+    if (entry.body === undefined) return false;
     const bar = entry.body.rollbackBarIndex;
     return bar !== undefined && entry.index >= bar;
 }
@@ -97,6 +149,7 @@ function isRolledBack(entry: TimelineEntry): boolean {
 export class Timeline extends HTMLElement {
     private document?: IDocument;
     private bodies: FeatureListBody[] = [];
+    private nodes: TimelineNode[] = [];
     private entries: TimelineEntry[] = [];
     private readonly strip = div({ className: style.strip });
     private readonly marker = div({ className: style.marker, title: I18n.translate("timeline.marker") });
@@ -154,23 +207,30 @@ export class Timeline extends HTMLElement {
         this.document?.modelManager.removeNodeObserver(this.onNodesChanged);
         this.document = document;
         document?.modelManager.addNodeObserver(this.onNodesChanged);
-        this.watchBodies(document ? featureBodies(document) : []);
+        this.watchBodies(document ? featureBodies(document) : [], document ? timelineNodes(document) : []);
     }
 
     /** Follows exactly the document's bodies: their lists and bars redraw the strip. */
-    private watchBodies(bodies: FeatureListBody[]) {
+    private watchBodies(bodies: FeatureListBody[], nodes: TimelineNode[]) {
         for (const body of this.bodies) body.removePropertyChanged(this.onBodyChanged);
+        for (const node of this.nodes) node.removePropertyChanged(this.onNodeChanged);
         this.bodies = bodies;
+        this.nodes = nodes;
         for (const body of this.bodies) body.onPropertyChanged(this.onBodyChanged);
+        for (const node of this.nodes) node.onPropertyChanged(this.onNodeChanged);
         this.render();
     }
 
     private readonly onNodesChanged = (_records: NodeRecord[]) => {
-        if (this.document) this.watchBodies(featureBodies(this.document));
+        if (this.document) this.watchBodies(featureBodies(this.document), timelineNodes(this.document));
     };
 
     private readonly onBodyChanged = (property: string) => {
         if (property === "featuresJson" || property === "rollbackBarIndex") this.render();
+    };
+
+    private readonly onNodeChanged = (property: string) => {
+        if (property === "name" || property === "timelineCreatedAt") this.render();
     };
 
     /** The gap the marker sits in: before the first rolled-back operation, else at the end. */
@@ -181,7 +241,7 @@ export class Timeline extends HTMLElement {
 
     /** Rebuilds the strip: one icon per operation and the marker at its gap. */
     render() {
-        this.entries = mergeTimeline(this.bodies);
+        this.entries = mergeTimeline(this.bodies, this.nodes);
         if (this.entries.length === 0) {
             this.strip.replaceChildren(this.empty);
             return;
@@ -203,7 +263,7 @@ export class Timeline extends HTMLElement {
         if (item.error !== undefined) className += ` ${style.error}`;
         else if (item.warning !== undefined) className += ` ${style.warning}`;
         const name = item.name || I18n.translate(item.display);
-        const owner = this.bodies.length > 1 ? ` — ${entry.body.name}` : "";
+        const owner = entry.body !== undefined && this.bodies.length > 1 ? ` — ${entry.body.name}` : "";
         const element = div({
             className,
             title: `${index + 1}. ${name}${owner}${item.error ? `\n${item.error}` : ""}`,
@@ -225,7 +285,9 @@ export class Timeline extends HTMLElement {
 
     /** Opens the operation in the edit panel over the viewport. */
     edit(entry: TimelineEntry) {
-        PubSub.default.pub("editFeature", entry.body, entry.item.id);
+        // a sketch opens for editing as a double-click on it in the tree does
+        if (entry.body === undefined) PubSub.default.pub("nodeDoubleClicked", entry.node);
+        else PubSub.default.pub("editFeature", entry.body, entry.item.id);
     }
 
     private transact(name: string, action: () => void) {
@@ -262,6 +324,10 @@ export class Timeline extends HTMLElement {
     }
 
     private openMenu(entry: TimelineEntry, index: number, anchor: HTMLElement) {
+        if (entry.body === undefined) {
+            this.openNodeMenu(entry.node, entry, anchor);
+            return;
+        }
         const { body, item } = entry;
         const suppressed = item.suppressed === true;
         const entries: [string, I18nKeys, () => void][] = [
@@ -281,6 +347,32 @@ export class Timeline extends HTMLElement {
             "common.delete",
             () => this.transact("remove feature", () => body.removeFeature(item.id)),
         ]);
+        this.showMenu(anchor, entries);
+    }
+
+    /** A sketch's actions: edit it, rename it, delete it (as from the tree). */
+    private openNodeMenu(node: TimelineNode, entry: TimelineEntry, anchor: HTMLElement) {
+        this.showMenu(anchor, [
+            ["icon-edit", "timeline.edit", () => this.edit(entry)],
+            ["icon-tag", "common.rename", () => this.renameNode(node)],
+            [
+                "icon-trash",
+                "common.delete",
+                () => this.transact("remove node", () => node.parent?.remove(node)),
+            ],
+        ]);
+    }
+
+    private renameNode(node: TimelineNode) {
+        const box = input({ value: node.name });
+        box.addEventListener("keydown", (e) => e.stopPropagation());
+        PubSub.default.pub("showDialog", "common.rename", box, () => {
+            const name = box.value.trim();
+            if (name !== "") this.transact("rename node", () => (node.name = name));
+        });
+    }
+
+    private showMenu(anchor: HTMLElement, entries: [string, I18nKeys, () => void][]) {
         this.menu.open(anchor, (menu) => {
             for (const [icon, label, run] of entries) {
                 const row = div(
@@ -308,6 +400,7 @@ export class Timeline extends HTMLElement {
 
     private rename(entry: TimelineEntry) {
         const { body, item } = entry;
+        if (body === undefined) return;
         const box = input({ value: item.name ?? I18n.translate(item.display) });
         box.addEventListener("keydown", (e) => e.stopPropagation());
         PubSub.default.pub("showDialog", "common.rename", box, () => {

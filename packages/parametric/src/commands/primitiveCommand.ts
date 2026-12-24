@@ -5,10 +5,12 @@ import {
     AUTO_TARGETS,
     type BoundingBox,
     Combobox,
+    CurveUtils,
     command,
     I18n,
     type I18nKeys,
     Id,
+    type IEdge,
     type IFace,
     type IStep,
     type IView,
@@ -25,12 +27,14 @@ import {
     PubSub,
     property,
     type ShapeMeshData,
+    ShapeNode,
     ShapeTypes,
     type SnapLengthAtPlaneData,
     type SnapResult,
     type TargetCandidate,
     type TargetSelection,
     Transaction,
+    type VisualShapeData,
     XYZ,
 } from "@chili3d/core";
 import type { PrimitiveFeatureData, PrimitiveKind } from "../features/feature";
@@ -82,7 +86,7 @@ function diameterPrompt(radius: number): string {
  * face (empty space, an edge or vertex snap, a curved face).
  */
 export function facePlaneOfPick(step: SnapResult): Plane | undefined {
-    const data = step.shapes.find((x) => x.shape.shapeType === ShapeTypes.face);
+    const data = pickedFaceOf(step);
     if (data === undefined || step.point === undefined) return undefined;
     const face = data.shape as IFace;
     if (!face.surface().isPlanar()) return undefined;
@@ -90,6 +94,49 @@ export function facePlaneOfPick(step: SnapResult): Plane | undefined {
     const normal = data.transform.ofVector(localNormal).normalize();
     if (normal === undefined) return undefined;
     return new Plane({ origin: step.point, normal, xvec: primitiveFrameXvec(normal) });
+}
+
+/**
+ * The face a first pick stands on: the face under the pointer, else — a pick snapped to the
+ * centre or the rim of a round edge, a hole's, where no face is under the pointer at all — the
+ * flat face that edge bounds square to its circle (the wall the hole goes through). Without the
+ * second, a cylinder started on a hole's centre to cover it stood on the ground plane as a new
+ * body instead of on the wall, joined to the body.
+ */
+export function pickedFaceOf(step: SnapResult): VisualShapeData | undefined {
+    const face = step.shapes.find((x) => x.shape.shapeType === ShapeTypes.face);
+    if (face !== undefined) return face;
+    for (const data of step.shapes) {
+        if (data.shape.shapeType !== ShapeTypes.edge) continue;
+        const rim = rimFaceOf(data);
+        if (rim !== undefined) return rim;
+    }
+    return undefined;
+}
+
+function rimFaceOf(data: VisualShapeData): VisualShapeData | undefined {
+    const owner = data.owner.node;
+    if (!(owner instanceof ShapeNode) || !owner.shape.isOk) return undefined;
+    let axis: XYZ;
+    try {
+        // the edge owns its cached curve: read it, never dispose it
+        const curve = (data.shape as IEdge).curve.basisCurve;
+        if (!CurveUtils.isCircle(curve)) return undefined;
+        axis = curve.axis;
+    } catch {
+        return undefined;
+    }
+    const body = owner.shape.value;
+    const faces = body.findSubShapes(ShapeTypes.face) as IFace[];
+    for (const ancestor of data.shape.findAncestor(ShapeTypes.face, body) as IFace[]) {
+        if (!ancestor.surface().isPlanar()) continue;
+        const [, normal] = ancestor.normal(0, 0);
+        if (Math.abs(normal.normalize()?.dot(axis) ?? 0) < 0.999) continue;
+        const index = faces.findIndex((f) => f.isSame(ancestor));
+        if (index < 0) continue;
+        return { shape: faces[index], owner: data.owner, transform: data.transform, indexes: [index] };
+    }
+    return undefined;
 }
 
 /**
@@ -180,7 +227,10 @@ abstract class PrimitiveCommandBase extends MultistepCommand {
         const body = this.bodyOfPick(step);
         if (body === undefined) return;
         this.operation = OPERATION_JOIN;
-        this.autoOperation = OPERATION_JOIN;
+        // started on a hole's centre the primitive is there to fill or cover the hole: it stays a
+        // join whichever way it rises (into the hole is not into the material)
+        const onHole = !step.shapes.some((x) => x.shape.shapeType === ShapeTypes.face);
+        this.autoOperation = onHole ? undefined : OPERATION_JOIN;
         this.targets = { auto: false, ids: [body.id] };
     }
 
@@ -195,7 +245,7 @@ abstract class PrimitiveCommandBase extends MultistepCommand {
 
     /** The parametric body whose face the first pick landed on, if any. */
     private bodyOfPick(step: SnapResult): ParametricBodyNode | undefined {
-        const data = step.shapes.find((x) => x.shape.shapeType === ShapeTypes.face);
+        const data = pickedFaceOf(step);
         if (data === undefined) return undefined;
         const owner = this.document.visual.context.getNode(data.owner);
         if (owner === undefined) return undefined;

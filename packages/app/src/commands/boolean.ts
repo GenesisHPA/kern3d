@@ -4,6 +4,7 @@
 import {
     command,
     debounce,
+    featureListEdits,
     type IShape,
     type IStep,
     instanceSourcesInUse,
@@ -42,6 +43,7 @@ export abstract class BooleanOperate extends MultistepCommand {
             PubSub.default.pub("showToast", "toast.instance.sourceInUse");
             return;
         }
+        if (this.asFeature()) return;
         Transaction.execute(this.document, "boolean", () => {
             const booleanShape = this.booleanOperate(this.stepDatas[1].shapes);
             if (!booleanShape.isOk) {
@@ -59,6 +61,30 @@ export abstract class BooleanOperate extends MultistepCommand {
             }
             this.document.visual.update();
         });
+    }
+
+    /**
+     * A body with a feature list as the first pick: the boolean becomes its next feature (the
+     * tools consumed as by «Объединить» on the body tab), so its history stays — made here, the
+     * body would be replaced by a plain shape and its timeline emptied.
+     */
+    private asFeature(): boolean {
+        const picked = (step: number) =>
+            this.stepDatas[step].nodes?.length
+                ? this.stepDatas[step].nodes!
+                : this.stepDatas[step].shapes.map((s) => s.owner.node);
+        const target = picked(0)[0];
+        const tools = picked(1);
+        if (target === undefined || tools.length === 0) return false;
+        return (
+            featureListEdits()?.boolean(
+                this.document,
+                target,
+                tools,
+                this.getBooleanOperateType(),
+                this.keepTools,
+            ) ?? false
+        );
     }
 
     private getBooleanShape(

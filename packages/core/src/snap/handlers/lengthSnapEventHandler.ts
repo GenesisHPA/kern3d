@@ -65,6 +65,10 @@ export class SnapLengthAtAxisHandler extends SnapEventHandler<LengthAtAxisSnapDa
         );
     }
 
+    protected override get confirmable(): boolean {
+        return true;
+    }
+
     protected inputError(text: string): I18nKeys | undefined {
         return Number.isNaN(Number(text)) ? "error.input.invalidNumber" : undefined;
     }
@@ -127,6 +131,10 @@ export class SnapLengthAtPlaneHandler extends SnapEventHandler<SnapLengthAtPlane
         const dx = this.followSnapedSign(refPoint, plane.xvec, coords[0]);
         const dy = this.followSnapedSign(refPoint, plane.yvec, coords[1]);
         return refPoint.add(plane.xvec.multiply(dx)).add(plane.yvec.multiply(dy));
+    }
+
+    protected override get confirmable(): boolean {
+        return true;
     }
 
     protected inputError(text: string): I18nKeys | undefined {

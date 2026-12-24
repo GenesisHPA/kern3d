@@ -7,6 +7,7 @@ export * from "./commandKeys";
 export * from "./commandPanel";
 export * from "./commandStore";
 export * from "./decorator";
+export * from "./featureListEdits";
 export * from "./multistepCommand";
 export * from "./shortcutProfiles";
 export * from "./targets";

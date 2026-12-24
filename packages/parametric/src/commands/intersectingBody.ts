@@ -16,6 +16,10 @@ import { ParametricBodyNode } from "../parametricBodyNode";
  * superset; they uncheck what they did not mean. `booleanTargets.syncAutoTargets` explains
  * why an unchanged set is not repainted.
  *
+ * A hidden body is no target: what the user cannot see is not what they meant to join — the
+ * original an STL rebuild hides behind its rebuilt body overlaps it everywhere, and a join drawn
+ * over the rebuilt body went into that hidden original too.
+ *
  * "New" bypasses this and stands the feature up as its own body.
  *
  * `box` is the tool's box in WORLD coordinates (callers build it from world-space picks),
@@ -26,6 +30,8 @@ export function findIntersectingBodies(document: IDocument, box: BoundingBox): P
     return document.modelManager.findNodes(
         (node) =>
             node instanceof ParametricBodyNode &&
+            node.visible &&
+            node.parentVisible &&
             node.shape.isOk &&
             BoundingBox.isIntersect(
                 box,

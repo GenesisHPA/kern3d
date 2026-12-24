@@ -1146,6 +1146,8 @@ export default {
         "sketch.constraints": "Constraints",
         "sketch.dofs{0}": "Degrees of freedom: {0}",
         "sketch.driven": "A driven dimension measures the geometry without constraining it",
+        "sketch.externalRefNotEditable":
+            "This is a projected edge of the body — a reference, not editable in the sketch. To fill the hole, draw your own circle over it and extrude it with «Join»; the hole's own size is changed in its sketch («Отверстие …»)",
         "sketch.drivenNotEditable": "A driven dimension is read-only — switch it back to driving to edit it",
         "sketch.drivenSelectDimension": "Select a dimension to switch it between driving and driven",
         "sketch.externalRefFrozen":

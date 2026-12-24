@@ -15,6 +15,7 @@ import {
     type IStep,
     LENGTH_UNITS,
     MultistepCommand,
+    nextCreationStamp,
     type ParameterValue,
     type Plane,
     PubSub,
@@ -420,6 +421,8 @@ export class CreateSketch extends MultistepCommand {
             planeNodeId: picked.planeNodeId,
             planeOffset: resolved.value,
             data: sketchDataFromPick(picked),
+            // the user's own sketch is an operation on the design-history strip
+            timelineCreatedAt: nextCreationStamp(),
         });
         Transaction.execute(this.document, "create sketch", () => {
             this.document.modelManager.addNode(node);

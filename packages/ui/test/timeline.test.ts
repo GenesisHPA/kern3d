@@ -9,6 +9,7 @@ import {
     type IDocument,
     type IFeatureListNode,
     type INode,
+    type ITimelineNode,
     PubSub,
     Signal,
     VisualNode,
@@ -206,5 +207,64 @@ describe("mergeTimeline", () => {
         expect(
             mergeTimeline([a, b] as unknown as Parameters<typeof mergeTimeline>[0]).map((e) => e.item.id),
         ).toEqual(["f0", "g0", "f1"]);
+    });
+});
+
+/** A sketch stand-in: a node the strip shows as an operation of its own once it has a creation time. */
+class FakeSketch extends VisualNode implements ITimelineNode {
+    readonly timelineDisplay = "body.sketch" as I18nKeys;
+    readonly timelineIcon = "icon-sketchEdit";
+
+    constructor(document: IDocument, name: string, createdAt: number | undefined) {
+        super(document, name, `${name}-id`);
+        this.setPrivateValue("timelineCreatedAt" as never, createdAt as never);
+    }
+
+    get timelineCreatedAt(): number | undefined {
+        return this.getPrivateValue("timelineCreatedAt" as never);
+    }
+    display(): I18nKeys {
+        return "body.sketch" as I18nKeys;
+    }
+    boundingBox() {
+        return new BoundingBox({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 });
+    }
+}
+
+describe("Timeline: sketches", () => {
+    test("a sketch the user made stands among the operations, in the order it was made", () => {
+        const { timeline, doc, body } = setup(0);
+        body.items = new FakeBody(doc, "tmp", 2, [10, 30]).items;
+        doc.modelManager.rootNode.add(new FakeSketch(doc, "sketch", 20));
+        // a sketch a tool made (no creation time) is reached through its operation instead
+        doc.modelManager.rootNode.add(new FakeSketch(doc, "tool", undefined));
+        expect(icons(timeline)).toEqual(["f0", "sketch-id", "f1"]);
+    });
+
+    test("double-click on a sketch opens it as the tree does; the marker does not count it", () => {
+        const { timeline, doc, body } = setup(0);
+        body.items = new FakeBody(doc, "tmp", 2, [10, 30]).items;
+        const sketch = new FakeSketch(doc, "sketch", 20);
+        doc.modelManager.rootNode.add(sketch);
+        const opened: INode[] = [];
+        const record = (node: INode) => opened.push(node);
+        PubSub.default.sub("nodeDoubleClicked", record);
+        try {
+            timeline.querySelector('[data-feature="sketch-id"]')!.dispatchEvent(new MouseEvent("dblclick"));
+            expect(opened).toEqual([sketch]);
+        } finally {
+            PubSub.default.remove("nodeDoubleClicked", record);
+        }
+        timeline.moveBar(2); // after f0 and the sketch: f0 only stays
+        expect(body.rollbackBarIndex).toBe(1);
+    });
+
+    test("deleting the sketch takes it off the strip", () => {
+        const { timeline, doc } = setup(1);
+        const sketch = new FakeSketch(doc, "sketch", Date.now() + 1000);
+        doc.modelManager.rootNode.add(sketch);
+        expect(icons(timeline)).toEqual(["f0", "sketch-id"]);
+        doc.modelManager.rootNode.remove(sketch);
+        expect(icons(timeline)).toEqual(["f0"]);
     });
 });

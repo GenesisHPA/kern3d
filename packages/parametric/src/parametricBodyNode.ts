@@ -21,6 +21,7 @@ import {
     Matrix4,
     NodeChildList,
     type NodeRecord,
+    nextCreationStamp,
     ParameterShapeNode,
     PubSub,
     Result,
@@ -184,14 +185,6 @@ function recordResolutions(resolved: ResolvedByFeature, featureId: string, step:
     if (step.resolvedEdges !== undefined) resolved.edges.set(featureId, step.resolvedEdges);
     if (step.resolvedTargets !== undefined) resolved.targets.set(featureId, step.resolvedTargets);
     if (step.unresolved !== undefined) resolved.unresolved.set(featureId, step.unresolved);
-}
-
-let lastCreationStamp = 0;
-
-/** A creation time unique within the session, so two features added in one tick still order. */
-function nextCreationStamp(): number {
-    lastCreationStamp = Math.max(Date.now(), lastCreationStamp + 1);
-    return lastCreationStamp;
 }
 
 /**

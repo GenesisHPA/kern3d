@@ -224,3 +224,33 @@ export function isFeatureListNode(node: unknown): node is IFeatureListNode {
         typeof candidate?.removeFeature === "function"
     );
 }
+
+/**
+ * A node the design-history strip shows as an operation of its own beside the bodies'
+ * features — a sketch: drawn on a face it is a step of the design like the extrude after it,
+ * and a strip without it read as if the sketch had not been made. `timelineCreatedAt` places
+ * it among the features (the same clock as `FeatureItem.createdAt`); a node without one — made
+ * before the strip knew of them, or by a tool rather than by the user — is not shown.
+ */
+export interface ITimelineNode {
+    readonly timelineCreatedAt?: number;
+    /** The display the strip shows when the node has no name of its own. */
+    readonly timelineDisplay: I18nKeys;
+    readonly timelineIcon: string;
+}
+
+export function isTimelineNode(node: unknown): node is INode & ITimelineNode {
+    const candidate = node as ITimelineNode;
+    return typeof candidate?.timelineIcon === "string" && typeof candidate?.timelineDisplay === "string";
+}
+
+let lastCreationStamp = 0;
+
+/**
+ * A creation time unique within the session, so two operations added in one tick still order —
+ * the one clock of the features' `createdAt` and the nodes' `timelineCreatedAt`.
+ */
+export function nextCreationStamp(): number {
+    lastCreationStamp = Math.max(Date.now(), lastCreationStamp + 1);
+    return lastCreationStamp;
+}

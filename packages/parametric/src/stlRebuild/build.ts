@@ -190,6 +190,9 @@ export function appendExtrude(
         {
             id: `rebuild-${model.sketches.length}`,
             type: "extrude",
+            // a hole, a cut-out or an added piece named as its sketch is: on the timeline every
+            // operation of a rebuild read «Выдавливание», and the hole to fill could not be found
+            ...(plan.role === "body" ? {} : { name: sketch.name }),
             sketchId: sketch.id,
             depth: Number.parseFloat((direction?.depth ?? plan.depth).toFixed(6)),
             ...(direction ? { direction: direction.ref } : {}),

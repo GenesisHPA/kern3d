@@ -1074,6 +1074,7 @@ export const I18N_KEYS = [
     "sketch.dofs{0}",
     "sketch.driven",
     "sketch.drivenNotEditable",
+    "sketch.externalRefNotEditable",
     "sketch.drivenSelectDimension",
     "sketch.externalRefFrozen",
     "sketch.externalRefsLost{0}",

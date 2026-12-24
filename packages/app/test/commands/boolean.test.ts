@@ -2,6 +2,8 @@
 // See LICENSE file in the project root for full license information.
 
 import {
+    type FeatureListEdits,
+    type INode,
     type IShape,
     type IShapeFactory,
     type IStep,
@@ -10,6 +12,7 @@ import {
     Plane,
     PubSub,
     Result,
+    registerFeatureListEdits,
     SelectShapeStep,
     ShapeTypes,
     type VisualShapeData,
@@ -205,6 +208,77 @@ describe("BooleanOperate (via BooleanCommon)", () => {
     });
 
     describe("executeMainTask", () => {
+        test("a body with a feature list keeps its history: the boolean becomes its next feature", () => {
+            const restoreApp = ensureGlobalStubApp();
+            const restoreTx = stubTransactionRun();
+            const { restore: restoreFactory, factory } = installShapeFactory(Result.ok(shapeWithTolerance()));
+            const calls: [INode, readonly INode[], string, boolean][] = [];
+            const edits: FeatureListEdits = {
+                boolean: (_doc, target, tools, operation, keepTools) => {
+                    calls.push([target, tools, operation, keepTools]);
+                    return true;
+                },
+                removeFaces: () => false,
+            };
+            registerFeatureListEdits(edits);
+            try {
+                const cmd = new BooleanFuse();
+                cmd.keepTools = true;
+                const { doc } = wireCommand(cmd);
+                const target = visShape(shapeWithTolerance(), makeParent({ id: "parent0" }));
+                const tool = visShape(shapeWithTolerance(), makeParent({ id: "parent1" }));
+                seedStepDatas(cmd, [
+                    { ...VIEW_STUB, shapes: [target], nodes: [] },
+                    { ...VIEW_STUB, shapes: [tool], nodes: [] },
+                ]);
+
+                (cmd as any).executeMainTask();
+
+                expect(calls).toEqual([[target.owner.node, [tool.owner.node], "fuse", true]]);
+                expect((doc.modelManager.rootNode as unknown as TrackingParent).added).toHaveLength(0);
+                expect(factory.booleanFuse).not.toHaveBeenCalled();
+            } finally {
+                registerFeatureListEdits(undefined);
+                restoreFactory();
+                restoreTx();
+                restoreApp();
+            }
+        });
+
+        test("a plain shape the feature lists do not take stays a direct boolean", () => {
+            const restoreApp = ensureGlobalStubApp();
+            const restoreTx = stubTransactionRun();
+            const { restore: restoreFactory } = installShapeFactory(Result.ok(shapeWithTolerance()));
+            registerFeatureListEdits({ boolean: () => false, removeFaces: () => false });
+            try {
+                const cmd = new BooleanCut();
+                const { doc } = wireCommand(cmd);
+                seedStepDatas(cmd, [
+                    {
+                        ...VIEW_STUB,
+                        shapes: [visShape(shapeWithTolerance(), makeParent({ id: "a" }))],
+                        nodes: [],
+                    },
+                    {
+                        ...VIEW_STUB,
+                        shapes: [visShape(shapeWithTolerance(), makeParent({ id: "b" }))],
+                        nodes: [],
+                    },
+                ]);
+
+                (cmd as any).executeMainTask();
+
+                const rootNode = doc.modelManager.rootNode as unknown as TrackingParent;
+                expect(rootNode.added).toHaveLength(1);
+                expect(rootNode.added[0]).toBeInstanceOf(BooleanNode);
+            } finally {
+                registerFeatureListEdits(undefined);
+                restoreFactory();
+                restoreTx();
+                restoreApp();
+            }
+        });
+
         test("should create BooleanNode and add to document on success", () => {
             const restoreApp = ensureGlobalStubApp();
             const restoreTx = stubTransactionRun();
