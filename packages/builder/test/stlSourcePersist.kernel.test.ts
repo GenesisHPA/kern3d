@@ -88,7 +88,8 @@ describe("an imported STL's triangles saved with the document", () => {
 
         await document.save();
         const data = saved.get(`documents/${document.id}`);
-        expect(data.version).toBe(__DOCUMENT_VERSION__);
+        // the same format version as before: the meshes are an optional field older versions skip
+        expect(data.version).toBe("0.7.1");
         expect(Object.keys(data.sourceMeshes)).toHaveLength(1);
 
         const reopened = (await Document.open(app, document.id)) as Document;
@@ -120,12 +121,11 @@ describe("an imported STL's triangles saved with the document", () => {
         document.dispose();
     });
 
-    test("a project saved before the meshes were (0.7.1): opens, the rebuild falls back to the display mesh", async () => {
+    test("a project saved before the meshes were (≤ 0.9.23, or re-saved there): opens, the rebuild falls back to the display mesh", async () => {
         const { app } = appWithStore();
         const document = new Document(app, "plate");
         await importPlate(document, plateStl());
         const old = structuredClone(document.serialize()) as any;
-        old.version = "0.7.1";
         delete old.sourceMeshes;
 
         const reopened = (await Document.load(app, old)) as Document;

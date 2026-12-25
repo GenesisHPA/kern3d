@@ -20,9 +20,10 @@ const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 /**
  * `documentVersion` is the gate in front of `Document.load`: the current version is read as is,
- * an older one only through the steps `documentMigration.ts` lists (0.7.1 → 0.7.2: the imported
- * STL meshes saved — nothing to change), anything else is refused with a message: a newer one
- * says to update Kern3D. It is deliberately NOT `version`: a release bumps `version` alone
+ * an older one only through the steps `documentMigration.ts` lists (none yet), anything else is
+ * refused with a message: a newer one says to update Kern3D. Fields added without a version
+ * bump must be optional — the imported STL meshes (`sourceMeshes`, 0.9.24) are: Kern3D 0.9.23
+ * reads such a file and skips them. It is deliberately NOT `version`: a release bumps `version` alone
  * (`scripts/release.mjs`), and `documentVersion` moves only when the persisted shape changes.
  */
 describe("document version", () => {
@@ -46,19 +47,18 @@ describe("document version", () => {
         expect("sourceMeshes" in document.serialize()).toBe(false);
     });
 
-    test("every older version a step starts from reaches the current one", () => {
-        const migrated = migrateDocument({ version: "0.7.1", name: "old" } as never);
-        expect(migrated.ok).toBe(true);
-        expect(migrated.ok && migrated.data["version"]).toBe(pkg.documentVersion);
-        expect(migrated.ok && migrated.data["name"]).toBe("old");
+    test("the current version passes as it is", () => {
+        const data = { version: pkg.documentVersion, name: "same" } as never;
+        const migrated = migrateDocument(data);
+        expect(migrated.ok && migrated.data).toBe(data);
     });
 
-    test("a document saved before the meshes were (0.7.1, Kern3D ≤ 0.9.23) opens", async () => {
+    test("a document saved before the meshes were (Kern3D ≤ 0.9.23, no `sourceMeshes`) opens", async () => {
         const alertFn = rs.fn();
         rs.stubGlobal("alert", alertFn);
         try {
             const saved = new Document(createMockApplication(), "old").serialize();
-            const loaded = await Document.load(createMockApplication(), { ...saved, version: "0.7.1" });
+            const loaded = await Document.load(createMockApplication(), saved);
             expect(alertFn).not.toHaveBeenCalled();
             expect(loaded?.name).toBe("old");
             expect(loaded?.serialize()["version"]).toBe(pkg.documentVersion);
@@ -93,7 +93,7 @@ describe("document version", () => {
 
     test("versions compare by number, not text", () => {
         expect(compareVersions("0.7.10", "0.7.9")).toBeGreaterThan(0);
-        expect(compareVersions("0.7.2", "0.7.2")).toBe(0);
+        expect(compareVersions("0.7.1", "0.7.1")).toBe(0);
         expect(compareVersions("0.6.9", "0.7.0")).toBeLessThan(0);
     });
 });

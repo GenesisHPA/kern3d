@@ -8,13 +8,11 @@ import type { I18nKeys, Serialized } from "@chili3d/core";
  * was saved under: each step takes it to the next version in the list. A version not listed is
  * not read — older ones are the schema the project started from, newer ones say to update.
  *
- * - 0.7.1 → 0.7.2 (0.9.24): the imported STL meshes are saved (`sourceMeshes`, and the imported
- *   feature's `sourceMesh`). Nothing to change: a body without one takes its display mesh for
- *   «Перестроить операциями», as before.
+ * None yet: the fields added since 0.7.1 are optional and older versions skip them — e.g. the
+ * imported STL meshes (0.9.24: `sourceMeshes`, the imported feature's `sourceMesh`), without
+ * which «Перестроить операциями» takes the body's display mesh, as before.
  */
-const STEPS: readonly { from: string; to: string; migrate: (data: Serialized) => Serialized }[] = [
-    { from: "0.7.1", to: "0.7.2", migrate: (data) => data },
-];
+const STEPS: readonly { from: string; to: string; migrate: (data: Serialized) => Serialized }[] = [];
 
 export type MigratedDocument =
     | { ok: true; data: Serialized }
