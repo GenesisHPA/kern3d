@@ -15,7 +15,12 @@ import { TestDocument } from "@chili3d/core/test-utils";
 import { ru } from "@chili3d/i18n";
 import { rs } from "@rstest/core";
 import "../../src/features";
-import { importedOnlyRefusal, pickEligibleNodes } from "../../src/commands/eligiblePick";
+import {
+    importedOnlyRefusal,
+    pickEligibleNodes,
+    rebuildRefusal,
+    sourceStillCurrent,
+} from "../../src/commands/eligiblePick";
 import { RebuildFromMeshCommand } from "../../src/commands/rebuildFromMeshCommand";
 import { ParametricBodyNode } from "../../src/parametricBodyNode";
 
@@ -193,20 +198,86 @@ describe("«Перестроить операциями» on a document with not
 
     test("the command does not enter the picker and ends with a toast", async () => {
         const { document, pickNode } = documentWith([]);
+        // a body that does not build: nothing to rebuild
         document.modelManager.addNode(builtOnBody(document));
         const app = { activeView: { document } } as unknown as IApplication;
         const t = toasts();
         try {
             await new RebuildFromMeshCommand().execute(app);
             expect(pickNode).not.toHaveBeenCalled();
-            expect(t.seen).toEqual([
-                I18n.translate(
-                    "toast.importedOnly.none{0}",
-                    I18n.translate("command.modify.rebuildFromMesh"),
-                ),
-            ]);
+            expect(t.seen).toEqual([I18n.translate("toast.rebuildFromMesh.none")]);
         } finally {
             t.stop();
         }
+    });
+});
+
+/** `body` with a shape that builds, without a kernel. */
+function built<T extends INode>(body: T): T {
+    Object.defineProperty(body, "shape", { value: { isOk: true, value: {} }, configurable: true });
+    return body;
+}
+
+describe("«Перестроить операциями» after 0.9.23 (regression)", () => {
+    const rebuiltBody = (document: TestDocument) =>
+        built(
+            new ParametricBodyNode({
+                document,
+                features: [{ id: "rebuild-0", type: "extrude", sketchId: "s", depth: 5 } as any],
+            }),
+        );
+
+    test("an imported body built on after its import is rebuilt from its shape, not its STL", () => {
+        const lamp = built(builtOnBody(new TestDocument()));
+        expect(rebuildRefusal(lamp)).toBeUndefined();
+        expect(sourceStillCurrent(lamp)).toBe(false);
+        const fresh = new ParametricBodyNode({
+            document: new TestDocument(),
+            features: [{ id: "i", type: "imported", brep: "" } as any],
+        });
+        expect(sourceStillCurrent(fresh)).toBe(true);
+    });
+
+    test("a body a rebuild made says so and how to start over, not «not imported»", () => {
+        const rebuilt = rebuiltBody(new TestDocument());
+        rebuilt.name = "Корпус";
+        expect(rebuildRefusal(rebuilt)).toBe(
+            I18n.translate("toast.rebuildFromMesh.alreadyRebuilt{0}", "Корпус"),
+        );
+    });
+
+    test("what is not a body says what to do", () => {
+        const folder = new FolderNode({ document: new TestDocument(), name: "сетка" });
+        expect(rebuildRefusal(folder)).toBe(I18n.translate("toast.rebuildFromMesh.notBody{0}", "сетка"));
+    });
+
+    test("a hidden body is no candidate: nothing waits for a click on it", async () => {
+        const { document, pickNode } = documentWith([]);
+        const hidden = built(
+            new ParametricBodyNode({ document, features: [{ id: "i", type: "imported", brep: "" } as any] }),
+        );
+        const shown = built(
+            new ParametricBodyNode({ document, features: [{ id: "i2", type: "imported", brep: "" } as any] }),
+        );
+        hidden.visible = false;
+        document.modelManager.addNode(hidden);
+        document.modelManager.addNode(shown);
+        const options = {
+            refusal: rebuildRefusal,
+            none: () => "none",
+            prompt: "prompt.select.rebuildBodies" as const,
+            multi: true,
+            takeSole: true,
+        };
+        expect(await pickEligibleNodes(document, options)).toEqual([shown]);
+        shown.visible = false;
+        const t = toasts();
+        try {
+            expect(await pickEligibleNodes(document, options)).toEqual([]);
+            expect(t.seen).toEqual(["none"]);
+        } finally {
+            t.stop();
+        }
+        expect(pickNode).not.toHaveBeenCalled();
     });
 });

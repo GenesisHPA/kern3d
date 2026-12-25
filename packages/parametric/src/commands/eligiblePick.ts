@@ -55,7 +55,9 @@ export async function pickEligibleNodes(document: IDocument, options: EligiblePi
     if (chosen.length > 0) return options.multi === true ? chosen : chosen.slice(0, 1);
     if (selected.length > 0)
         PubSub.default.pub("showToast", "error.default:{0}", options.refusal(selected[0]));
-    const candidates = document.modelManager.findNodes(usable);
+    // only what the user can see and click: a hidden body (the original an STL rebuild hides
+    // behind its rebuilt body) counted, the picker waited for a click that could never land
+    const candidates = document.modelManager.findNodes((node) => shown(node) && usable(node));
     if (candidates.length === 0) {
         if (selected.length === 0) PubSub.default.pub("showToast", "error.default:{0}", options.none());
         return [];
@@ -63,6 +65,11 @@ export async function pickEligibleNodes(document: IDocument, options: EligiblePi
     if (selected.length === 0 && options.takeSole === true && candidates.length === 1) return candidates;
     if (selected.length > 0) document.selection.clearSelection();
     return pickWithReasons(document, options, usable);
+}
+
+/** Whether the node and every folder above it are visible — whether a click can reach it. */
+function shown(node: INode): boolean {
+    return node.visible && node.parentVisible;
 }
 
 async function pickWithReasons(
@@ -129,6 +136,48 @@ export function importedOnlyRefusal(node: INode, command: I18nKeys): string | un
         return I18n.translate("toast.importedOnly.builtOn{0}{1}{2}", node.name, name, listed);
     }
     return node.shape.isOk ? undefined : I18n.translate("toast.importedOnly.noShape{0}{1}", node.name, name);
+}
+
+/** Whether `node` is the body an STL rebuild made (its features are the rebuild's, `build.ts`). */
+export function isRebuiltBody(node: INode): node is ParametricBodyNode {
+    return node instanceof ParametricBodyNode && (node.features[0]?.id.startsWith("rebuild-") ?? false);
+}
+
+/**
+ * Why a node is not a body «Перестроить операциями» can rebuild. Unlike the in-place tools
+ * (`importedOnlyRefusal`) it makes a NEW body and only hides the one it was given, so nothing of
+ * that body is lost: an imported body with later operations (up to 0.9.22 «Удалить элемент»
+ * turned it into a plain imported body, which this took; from 0.9.23 the edit stays in its
+ * history, and the body was refused as «not imported») and any other solid body are rebuilt from
+ * their shape as it is.
+ *
+ * Not a body a rebuild made: it already IS the operations (edited in the timeline), and rebuilt
+ * again from the kernel's own triangles it took 25 minutes and missed 19 % of the surface (the
+ * user's housing, 2026-12-25). Said so, with how to start over from the hidden original —
+ * instead of «not imported» and a pick that waited for a click on that hidden body.
+ */
+export function rebuildRefusal(node: INode): string | undefined {
+    const name = I18n.translate("command.modify.rebuildFromMesh");
+    if (isRebuiltBody(node)) return I18n.translate("toast.rebuildFromMesh.alreadyRebuilt{0}", node.name);
+    if (node instanceof EditableShapeNode || node instanceof ParametricBodyNode) {
+        return node.shape.isOk
+            ? undefined
+            : I18n.translate("toast.importedOnly.noShape{0}{1}", node.name, name);
+    }
+    return I18n.translate("toast.rebuildFromMesh.notBody{0}", node.name);
+}
+
+/**
+ * Whether the STL's own triangles kept for `node` (`sourceMesh.ts`) are still its shape: on an
+ * imported body only while nothing was done to it after the import.
+ */
+export function sourceStillCurrent(node: INode): boolean {
+    if (node instanceof EditableShapeNode) return true;
+    return (
+        node instanceof ParametricBodyNode &&
+        node.features.length === 1 &&
+        node.features[0].type === "imported"
+    );
 }
 
 function featureName(item: FeatureItem): string {

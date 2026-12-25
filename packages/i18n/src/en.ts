@@ -339,6 +339,12 @@ export default {
         "stl.stage.viewHull": "Body from the part's views",
         "stl.stage.findHoles": "Looking for holes",
         "stl.stage.holes{0}{1}": "Holes: {0} of {1}",
+        "toast.rebuildFromMesh.notBody{0}":
+            "“{0}” does not suit “Rebuild as Features”: it needs a solid body (under “Bodies”). If the STL opened as a mesh of triangles, import the file again.",
+        "toast.rebuildFromMesh.alreadyRebuilt{0}":
+            "“{0}” is already rebuilt as features — they are on the history timeline below; edit them there (sizes in the sketches). To rebuild from scratch, select the hidden original body of the same name under “Bodies” and run the command again.",
+        "toast.rebuildFromMesh.none":
+            "No visible body in the document for “Rebuild as Features”. Import an STL or STEP file, or show the hidden body.",
         "toast.rebuildFromMesh.failed{0}":
             "Could not rebuild closely enough ({0} % off); the body is left as it was",
         "toast.rebuildFromMesh.holesMissed{0}{1}":
@@ -1300,6 +1306,7 @@ export default {
             "No imported body in the document is left to make editable: every body already edits by operations.",
         "toast.scan.notMesh{0}": "“{0}” does not suit: it needs a mesh (a scan) or a built body.",
         "toast.scan.noMesh": "Nothing in the document for this tool: import a scan (STL, OBJ, PLY) first.",
+        "prompt.select.rebuildBodies": "Select the bodies to rebuild and confirm (Enter); Esc cancels",
         "prompt.select.importedBodies": "Select imported bodies and confirm (Enter); Esc cancels",
         "toast.pick.nothingSelected": "Nothing is selected — pick something, then press Enter (Esc cancels)",
         "toast.pick.confirm{0}": "Selected: {0}. Press Enter to start, or select more; Esc cancels",

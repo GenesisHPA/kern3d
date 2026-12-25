@@ -20,7 +20,7 @@ import type { ParametricBodyNode } from "../parametricBodyNode";
 import { rebuildPart } from "../stlRebuild/rebuild";
 import { sourceTriangles } from "../stlRebuild/sourceMesh";
 import { trianglesOf } from "../stlRebuild/verify";
-import { importedOnlyRefusal, pickImportedOnly } from "./eligiblePick";
+import { isRebuiltBody, pickEligibleNodes, rebuildRefusal, sourceStillCurrent } from "./eligiblePick";
 import { buildExactBodies } from "./exactSurfacesCommand";
 
 /** A rebuild further off the part than this is not kept: it would mislead more than help. */
@@ -60,9 +60,32 @@ function offerExact(document: IDocument, poor: readonly { node: ShapeNode; off: 
     ]);
 }
 
-/** A body this works on: imported (an STL's or a STEP's solid) and not built on yet. */
+/** A body this works on: an imported solid, or a body built or rebuilt here (see `rebuildRefusal`). */
 function rebuildable(node: INode): node is ParametricBodyNode | EditableShapeNode {
-    return importedOnlyRefusal(node, "command.modify.rebuildFromMesh") === undefined;
+    return rebuildRefusal(node) === undefined;
+}
+
+/**
+ * The bodies to rebuild: the selected ones, else the sole visible one, else picked. With nothing
+ * to rebuild but a body already rebuilt in view, that is what is said (and how to start over).
+ */
+export function pickRebuildable(document: IDocument): Promise<INode[]> {
+    const rebuiltInView = () =>
+        document.modelManager.findNodes(
+            (node) => isRebuiltBody(node) && node.visible && node.parentVisible,
+        )[0];
+    return pickEligibleNodes(document, {
+        refusal: rebuildRefusal,
+        none: () => {
+            const rebuilt = rebuiltInView();
+            return rebuilt === undefined
+                ? I18n.translate("toast.rebuildFromMesh.none")
+                : I18n.translate("toast.rebuildFromMesh.alreadyRebuilt{0}", rebuilt.name);
+        },
+        prompt: "prompt.select.rebuildBodies",
+        multi: true,
+        takeSole: true,
+    });
 }
 
 /**
@@ -77,9 +100,7 @@ export class RebuildFromMeshCommand implements ICommand {
     async execute(app: IApplication): Promise<void> {
         const document = app.activeView?.document;
         if (document === undefined) return;
-        const nodes = (await pickImportedOnly(document, "command.modify.rebuildFromMesh")).filter(
-            rebuildable,
-        );
+        const nodes = (await pickRebuildable(document)).filter(rebuildable);
         if (nodes.length === 0) return;
         void runWithProgress(async (progress) => {
             const kept: number[] = [];
@@ -92,7 +113,10 @@ export class RebuildFromMeshCommand implements ICommand {
                 for (const [index, node] of nodes.entries()) {
                     progress.throwIfCancelled();
                     const shape = node.shape.value;
-                    const triangles = sourceTriangles(node.id) ?? trianglesOf(shape);
+                    // the STL's own triangles while they are still the body; after a later edit
+                    // (a hole filled, a face removed) the body's shape as it is now
+                    const source = sourceStillCurrent(node) ? sourceTriangles(node.id) : undefined;
+                    const triangles = source ?? trianglesOf(shape);
                     // several parts share the bar; each gets its slice, its name in the stage
                     const part = subProgress(progress, index / nodes.length, (index + 1) / nodes.length);
                     const named: IProgress =
