@@ -18,7 +18,7 @@ import {
 } from "@chili3d/core";
 import type { ImportedFeatureData } from "../features/feature";
 import { ParametricBodyNode } from "../parametricBodyNode";
-import { moveSourceTriangles, rememberSourceTriangles } from "../stlRebuild/sourceMesh";
+import { keepSourceTriangles, rememberSourceTriangles } from "../stlRebuild/sourceMesh";
 import { trianglesOf } from "../stlRebuild/verify";
 import { pickEligibleNodes } from "./eligiblePick";
 import { meshToSolid, RECOVER_ON_IMPORT_FACES } from "./meshToSolid";
@@ -55,7 +55,17 @@ export function editableBodyOf(node: EditableShapeNode): ParametricBodyNode | un
     const brep = shapeConverter.convertToBrep(placed);
     placed.dispose();
     if (!brep.isOk) return undefined;
-    const feature: ImportedFeatureData = { id: Id.generate(), type: "imported", brep: brep.value };
+    // the STL's own triangles remembered for the import go with the body, saved with the
+    // document (`sourceMesh.ts`) — in the import's own coordinates, so only when not moved
+    const sourceMesh = node.transform.equals(Matrix4.identity())
+        ? keepSourceTriangles(node.document, node.id)
+        : undefined;
+    const feature: ImportedFeatureData = {
+        id: Id.generate(),
+        type: "imported",
+        brep: brep.value,
+        ...(sourceMesh === undefined ? {} : { sourceMesh }),
+    };
     const body = new ParametricBodyNode({ document: node.document, features: [feature] });
     body.name = node.name;
     body.materialId = node.materialId;
@@ -80,7 +90,6 @@ export function makeEditable(nodes: readonly INode[]): number {
             if (body === undefined || parent === undefined) return;
             parent.insertAfter(node, body);
             parent.remove(node);
-            moveSourceTriangles(node.id, body.id);
             count++;
             return;
         }

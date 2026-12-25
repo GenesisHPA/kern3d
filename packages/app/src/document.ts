@@ -21,9 +21,11 @@ import {
     PubSub,
     type Serialized,
     Serializer,
+    SourceMeshes,
     VariableTable,
 } from "@chili3d/core";
 import { reportDocumentLoad } from "./documentLoadReport";
+import { migrateDocument } from "./documentMigration";
 import { Picker } from "./picker";
 import { SelectionManager } from "./selectionManager";
 
@@ -67,6 +69,11 @@ export class Document extends Observable implements IDocument {
     }
 
     serialize(): Serialized {
+        // the imported STL meshes the bodies refer to, each once (see `SourceMeshes`)
+        const sourceMeshes = SourceMeshes.serialize(
+            this,
+            SourceMeshes.referencedKeys(this.modelManager.findNodesDeep()),
+        );
         const serialized = {
             [InternalClassName]: "Document",
             version: __DOCUMENT_VERSION__,
@@ -76,6 +83,7 @@ export class Document extends Observable implements IDocument {
             variables: this.variables.items,
             acts: this.acts.map((x) => Serializer.serializeObject(x)),
             userData: this.userData,
+            ...(sourceMeshes === undefined ? {} : { sourceMeshes }),
         };
         return serialized;
     }
@@ -93,6 +101,7 @@ export class Document extends Observable implements IDocument {
     }
 
     async save() {
+        await SourceMeshes.flush(this); // their compact form, if still being made
         const data = this.serialize();
         await this.application.storage.put(Constants.DBName, Constants.DocumentTable, this.id, data);
 
@@ -145,11 +154,13 @@ export class Document extends Observable implements IDocument {
         return document;
     }
 
-    static async load(app: IApplication, data: Serialized): Promise<IDocument | undefined> {
-        if ((data as any).version !== __DOCUMENT_VERSION__) {
-            alert(I18n.translate("error.document.version"));
+    static async load(app: IApplication, saved: Serialized): Promise<IDocument | undefined> {
+        const readable = migrateDocument(saved);
+        if (!readable.ok) {
+            alert(I18n.translate(readable.error, readable.version));
             return undefined;
         }
+        const data = readable.data;
         const document = new Document(app, data["name"], data["id"]);
         document.history.disabled = true;
         // Before the models: a body's feature chain resolves its parameters against
@@ -160,6 +171,8 @@ export class Document extends Observable implements IDocument {
             document.userData = data["userData"];
         }
 
+        // before the models: a body refers to its imported mesh by key
+        await SourceMeshes.restore(document, data["sourceMeshes"]);
         await document.modelManager.deserialize(data["models"]);
         document.history.disabled = false;
         // A body whose chain fails on open shows only the steps before the failure (or nothing,

@@ -1,7 +1,14 @@
 // Part of the Chili3d Project, under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
-import { command, type I18nKeys, type IApplication, type IDocument, PubSub } from "@chili3d/core";
+import {
+    command,
+    type I18nKeys,
+    type IApplication,
+    type IDocument,
+    PubSub,
+    SourceMeshes,
+} from "@chili3d/core";
 import { DocumentTaskCommand } from "./documentTaskCommand";
 import { askSaveTarget, type SaveTarget } from "./saveTarget";
 
@@ -32,6 +39,7 @@ export class SaveDocumentToFile extends DocumentTaskCommand {
         await new Promise((r) => {
             setTimeout(r, 100);
         });
+        await SourceMeshes.flush(document); // the imported meshes' compact form, if still being made
         const s = document.serialize();
         PubSub.default.pub("showToast", "toast.downloading");
         await this.target?.write(JSON.stringify(s));

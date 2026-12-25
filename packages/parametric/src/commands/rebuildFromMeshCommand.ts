@@ -115,7 +115,7 @@ export class RebuildFromMeshCommand implements ICommand {
                     const shape = node.shape.value;
                     // the STL's own triangles while they are still the body; after a later edit
                     // (a hole filled, a face removed) the body's shape as it is now
-                    const source = sourceStillCurrent(node) ? sourceTriangles(node.id) : undefined;
+                    const source = sourceStillCurrent(node) ? sourceTriangles(node) : undefined;
                     const triangles = source ?? trianglesOf(shape);
                     // several parts share the bar; each gets its slice, its name in the stage
                     const part = subProgress(progress, index / nodes.length, (index + 1) / nodes.length);

@@ -20,6 +20,7 @@ import {
     PubSub,
     ShapeTypes,
     Signal,
+    SourceMeshes,
     type VisualShapeData,
     XYZ,
 } from "@chili3d/core";
@@ -35,7 +36,7 @@ import { meshToSolid } from "../src/commands/meshToSolid";
 import { RebuildFromMeshCommand } from "../src/commands/rebuildFromMeshCommand";
 import { ParametricBodyNode } from "../src/parametricBodyNode";
 import { setSafeTriangulator } from "../src/stlRebuild/safeMesh";
-import { rememberSourceTriangles } from "../src/stlRebuild/sourceMesh";
+import { rememberSourceTriangles, sourceTriangles } from "../src/stlRebuild/sourceMesh";
 import { trianglesOf } from "../src/stlRebuild/verify";
 import "../src/features";
 import "./sketch/setup";
@@ -131,6 +132,11 @@ beforeAll(async () => {
         Object.defineProperty(globalThis, name, { value, writable: true, configurable: true });
     }
     setSafeTriangulator(new SandboxTriangulator(wasmKernel));
+    useFreshDocument();
+}, 120_000);
+
+/** A new document the command works on (as after closing the app and opening a file). */
+function useFreshDocument(): TestDocument {
     doc = new TestDocument({
         application: createMockApplication(),
         selection: fakeSelection(),
@@ -138,7 +144,8 @@ beforeAll(async () => {
     });
     doc.visual = createMockVisualWithDocument(doc) as any;
     app = { activeView: { document: doc } } as unknown as IApplication;
-}, 120_000);
+    return doc;
+}
 
 describe("«Перестроить операциями» on an imported STL (0.9.23 regression)", () => {
     let original: ParametricBodyNode;
@@ -221,5 +228,43 @@ describe("«Перестроить операциями» on an imported STL (0.
         );
         expect(radii.some((r) => Math.abs(r - 6) < 0.05)).toBe(false);
         expect(radii.some((r) => Math.abs(r - 2) < 0.05)).toBe(true);
+    }, 300_000);
+});
+
+describe("«Перестроить операциями» after «Сохранить» → open (0.9.24)", () => {
+    const bits = (a: Float64Array) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+
+    /** The body as a file brings it back: its feature list, and the meshes saved with it or not. */
+    async function reopen(body: ParametricBodyNode, withMeshes: boolean): Promise<ParametricBodyNode> {
+        const featuresJson = body.featuresJson;
+        const saved = SourceMeshes.serialize(doc, body.sourceMeshKeys());
+        const fresh = useFreshDocument();
+        if (withMeshes) await SourceMeshes.restore(fresh, saved);
+        const reloaded = new ParametricBodyNode({ document: fresh, featuresJson });
+        reloaded.name = body.name;
+        fresh.modelManager.addNode(reloaded);
+        fresh.selection.setSelectedNodes([reloaded], false);
+        return reloaded;
+    }
+
+    test("the meshes saved: rebuilt from the STL's own triangles, as right after the import", async () => {
+        const body = importHousing("Корпус 3");
+        const own = sourceTriangles(body)!;
+        expect(own).toBeDefined();
+        const reloaded = await reopen(body, true);
+        expect(bits(sourceTriangles(reloaded)!)).toEqual(bits(own));
+        const { keys } = await rebuild();
+        expect(keys).toContain("toast.rebuildFromMesh{0}{1}");
+        expect(reloaded.visible).toBe(false);
+        expect(bodies().filter((b) => b.visible)).toHaveLength(1);
+    }, 300_000);
+
+    test("a project from before (no meshes in it): the display mesh, as before — still rebuilt", async () => {
+        const body = importHousing("Корпус 4");
+        const reloaded = await reopen(body, false);
+        expect(sourceTriangles(reloaded)).toBeUndefined();
+        const { keys } = await rebuild();
+        expect(keys).toContain("toast.rebuildFromMesh{0}{1}");
+        expect(bodies().filter((b) => b.visible)).toHaveLength(1);
     }, 300_000);
 });

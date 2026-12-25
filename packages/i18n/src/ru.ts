@@ -800,6 +800,8 @@ export default {
         "document.untitled{0}": "Документ {0}",
         "document.untitled": "Без названия",
         "error.document.version": "Файл сохранён другой версией Kern3D, открыть его нельзя",
+        "error.document.newerVersion{0}":
+            "Файл сохранён более новой версией Kern3D (формат {0}). Обновите Kern3D, чтобы открыть его",
         "error.sketch.empty": "В эскизе нет элементов",
         "error.sketch.notClosed": "Контур эскиза не замкнут",
         "toast.detach.selectInstance": "Выберите экземпляр",

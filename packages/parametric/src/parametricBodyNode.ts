@@ -368,6 +368,19 @@ export class ParametricBodyNode
         return JSON.parse(this.featuresJson);
     }
 
+    /**
+     * The imported meshes this body refers to (`SourceMeshes`): saved with the document while
+     * some body still does. A copy of the body refers to the same mesh, not to a copy of it.
+     */
+    sourceMeshKeys(): readonly string[] {
+        const keys: string[] = [];
+        for (const feature of this.features) {
+            if (feature.type === "imported" && feature.sourceMesh !== undefined)
+                keys.push(feature.sourceMesh);
+        }
+        return keys;
+    }
+
     /** Referenced nodes (sketches) currently watched for shape changes, by id. */
     private readonly _watched = new Map<string, INode>();
     /**

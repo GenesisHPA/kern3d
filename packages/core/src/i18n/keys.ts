@@ -863,6 +863,7 @@ export const I18N_KEYS = [
     "document.untitled{0}",
     "document.untitled",
     "error.document.version",
+    "error.document.newerVersion{0}",
     "error.sketch.empty",
     "error.sketch.notClosed",
     "toast.detach.selectInstance",

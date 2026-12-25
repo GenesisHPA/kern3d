@@ -100,6 +100,13 @@ export interface ImportedFeatureData extends FeatureBase {
      * the shape is the body's first step.
      */
     readonly operation?: "fuse" | "cut";
+    /**
+     * The STL's own triangles the shape was made from, by key into the document's kept meshes
+     * (`SourceMeshes`, saved with the document): what «Перестроить операциями» reads the part
+     * off while this is the body's only feature. Absent (STEP, a document from before 0.9.24),
+     * the rebuild takes the body's display mesh.
+     */
+    readonly sourceMesh?: string;
 }
 
 /**

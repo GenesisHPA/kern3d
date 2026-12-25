@@ -183,7 +183,7 @@ async function referenceFor(document: IDocument, body: INode): Promise<(MeshNode
     if (previous !== undefined && isMeshSource(previous) && !previous.visible) return previous;
     const others = [...NodeUtils.children(document.modelManager.rootNode)].filter(
         (n): n is MeshNode | ShapeNode =>
-            n !== body && isMeshSource(n) && (n instanceof MeshNode || sourceTriangles(n.id) !== undefined),
+            n !== body && isMeshSource(n) && (n instanceof MeshNode || sourceTriangles(n) !== undefined),
     );
     if (others.length === 1) return others[0];
     const picked = await pickEligibleNodes(document, {

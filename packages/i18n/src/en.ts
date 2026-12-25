@@ -924,6 +924,8 @@ export default {
         "document.untitled{0}": "Document {0}",
         "document.untitled": "Untitled",
         "error.document.version": "This file was saved by a different version of Kern3D and cannot be opened",
+        "error.document.newerVersion{0}":
+            "This file was saved by a newer version of Kern3D (file format {0}). Update Kern3D to open it",
         "error.sketch.empty": "Sketch has no entities",
         "error.sketch.notClosed": "Sketch profile is not closed",
         "toast.detach.selectInstance": "Select an instance",

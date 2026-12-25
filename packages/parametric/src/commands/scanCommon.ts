@@ -33,14 +33,14 @@ export function meshSourceRefusal(node: INode): string | undefined {
 
 /**
  * The node's triangles in world coordinates (9 numbers each): a mesh node's own, a body's
- * imported STL when this session still has it (`sourceTriangles`: exact, where the display mesh
+ * imported STL when kept (`sourceTriangles`: exact, where the display mesh
  * of the solid made from it can lose faces), else the body's display mesh.
  */
 export function worldTriangles(node: MeshNode | ShapeNode): Float64Array {
     const local =
         node instanceof MeshNode
             ? meshNodeTriangles(node)
-            : (sourceTriangles(node.id) ?? trianglesOf(node.shape.value));
+            : (sourceTriangles(node) ?? trianglesOf(node.shape.value));
     return transformed(local, node instanceof VisualNode ? node.worldTransform() : undefined);
 }
 

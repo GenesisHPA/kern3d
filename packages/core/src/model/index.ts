@@ -24,5 +24,6 @@ export * from "./nodeIcon";
 export * from "./nodeWarning";
 export * from "./planarDimensionLayout";
 export * from "./shapeNode";
+export * from "./sourceMeshes";
 export * from "./userData";
 export * from "./visualNode";
