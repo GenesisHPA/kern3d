@@ -312,7 +312,7 @@ jobs:
     release:
         needs: [windows, linux, mac]
         # publish Windows/Linux even when the macOS runner is not given; a later re-run of mac re-runs this job and uploads its files
-        if: ${{ !cancelled() && needs.windows.result == 'success' && needs.linux.result == 'success' && (github.ref_type == 'tag' || inputs.tag != '') }}
+        if: ${{ always() && needs.windows.result == 'success' && needs.linux.result == 'success' && (github.ref_type == 'tag' || inputs.tag != '') }}
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v4
